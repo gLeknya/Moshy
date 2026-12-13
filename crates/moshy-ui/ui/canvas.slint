@@ -1,0 +1,387 @@
+export struct GridLineItem {
+    pos: length,
+    label: string,
+    major: bool,
+}
+
+export struct TimelineBlockItem {
+    id: int,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    label: string,
+    sublabel: string,
+    enabled: bool,
+    selected: bool,
+    effect-type: string,
+    fade-in-px: length,
+    fade-out-px: length,
+    retime-badge: string,
+}
+
+export component InfiniteCanvas inherits Rectangle {
+    in property <[GridLineItem]> v-lines;
+    in property <[GridLineItem]> h-lines;
+    in property <[TimelineBlockItem]> video-blocks;
+    in property <[TimelineBlockItem]> fx-blocks;
+    in property <[length]> iframe-markers;
+    in property <[length]> baked-markers;
+
+    in property <length> playhead-x: 160px;
+    in property <int> playhead-frame: 0;
+    in property <length> origin-y: 420px;
+    in property <bool> snap-line-visible: false;
+    in property <length> snap-line-x: 0px;
+    in property <bool> hover-trim-edge: false;
+
+    callback pan(length, length);
+    callback zoom(length, length, float, bool);
+    callback canvas-pointer-down(length, length);
+    callback canvas-pointer-move(length, length);
+    callback canvas-pointer-up();
+    callback canvas-hover(length, length);
+    callback canvas-double-click(length, length);
+    callback open-context-menu(length, length);
+    callback viewport-resized(length, length);
+    callback canvas-entered();
+
+    clip: true;
+    background: transparent;
+
+    changed width => { root.viewport-resized(root.width, root.height); }
+    changed height => { root.viewport-resized(root.width, root.height); }
+
+    canvas-touch := TouchArea {
+        property <length> last-x;
+        property <length> last-y;
+        property <bool> panning: false;
+        property <bool> left-active: false;
+        mouse-cursor: self.panning ? grabbing : (root.hover-trim-edge ? ew-resize : default);
+
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                if event.button == PointerEventButton.middle
+                    || (event.button == PointerEventButton.left && event.modifiers.alt)
+                {
+                    self.panning = true;
+                    self.last-x = self.mouse-x;
+                    self.last-y = self.mouse-y;
+                } else if event.button == PointerEventButton.right {
+                    root.open-context-menu(self.mouse-x, self.mouse-y);
+                } else if event.button == PointerEventButton.left {
+                    self.left-active = true;
+                    root.canvas-pointer-down(self.mouse-x, self.mouse-y);
+                }
+            } else if event.kind == PointerEventKind.up {
+                self.panning = false;
+                if self.left-active {
+                    self.left-active = false;
+                    root.canvas-pointer-up();
+                }
+            }
+        }
+
+        double-clicked => {
+            root.canvas-double-click(self.mouse-x, self.mouse-y);
+        }
+
+        moved => {
+            root.canvas-entered();
+            if self.panning {
+                root.pan(self.mouse-x - self.last-x, self.mouse-y - self.last-y);
+                self.last-x = self.mouse-x;
+                self.last-y = self.mouse-y;
+            } else if self.left-active {
+                root.canvas-pointer-move(self.mouse-x, self.mouse-y);
+            } else {
+                root.canvas-hover(self.mouse-x, self.mouse-y);
+            }
+        }
+
+        scroll-event(event) => {
+            root.zoom(self.mouse-x, self.mouse-y, event.delta-y / 1px, event.modifiers.control);
+            accept
+        }
+    }
+
+    // Horizontal layer grid lines (#FFFFFF2E for occupied layer boundaries, #FFFFFF12 for empty)
+    for hl in root.h-lines : Rectangle {
+        x: 0;
+        y: hl.pos;
+        width: 100%;
+        height: 1px;
+        background: hl.major ? #FFFFFF2E : #FFFFFF12;
+    }
+
+    // Vertical frame grid lines
+    for vl in root.v-lines : Rectangle {
+        x: vl.pos;
+        y: 42px;
+        width: 1px;
+        height: parent.height - 42px;
+        background: vl.major ? #FFFFFF24 : #FFFFFF12;
+    }
+
+    // Frame ruler strip directly below Topbar (y: 42px, height: 24px)
+    Rectangle {
+        x: 0;
+        y: 42px;
+        width: 100%;
+        height: 24px;
+        background: #0F1218D8;
+
+        Rectangle {
+            y: parent.height - 1px;
+            width: 100%;
+            height: 1px;
+            background: #FFFFFF1A;
+        }
+
+        for vl in root.v-lines : Text {
+            x: vl.pos + 4px;
+            y: 5px;
+            text: vl.label;
+            color: vl.major ? #cbd5e1 : #64748b;
+            font-size: 10px;
+            visible: vl.label != "";
+        }
+
+        // I-frame markers on the top ruler
+        for ifx in root.iframe-markers : Rectangle {
+            x: ifx - 1px;
+            y: 14px;
+            width: 2px;
+            height: 10px;
+            background: #f97316;
+            Rectangle {
+                x: -2px;
+                y: 7px;
+                width: 6px;
+                height: 3px;
+                border-radius: 1px;
+                background: #ef4444;
+            }
+        }
+
+        // Baked I-Frame golden-amber markers on the top ruler
+        for bkx in root.baked-markers : Rectangle {
+            x: bkx - 2px;
+            y: 10px;
+            width: 4px;
+            height: 14px;
+            border-radius: 1px;
+            background: #F59E0B;
+            Rectangle {
+                x: -2px;
+                y: 0px;
+                width: 8px;
+                height: 4px;
+                border-radius: 2px;
+                background: #FCD34D;
+            }
+        }
+    }
+
+    // World origin / timeline baseline
+    Rectangle {
+        x: 0;
+        y: root.origin-y;
+        width: 100%;
+        height: 1px;
+        background: #3b82f666;
+    }
+
+    // VideoClip blocks with dense dark translucent backing (#141822D9) for high contrast over video
+    for vb in root.video-blocks : Rectangle {
+        x: vb.x;
+        y: vb.y;
+        width: vb.w;
+        height: vb.h;
+        border-radius: 6px;
+        background: #141822D9;
+        border-width: vb.selected ? 2px : 1px;
+        border-color: vb.selected ? #93c5fd : #3b82f6aa;
+        clip: true;
+
+        // Left/Right trim indicators
+        Rectangle {
+            x: 0; y: 0; width: 4px; height: 100%;
+            background: vb.selected ? #93c5fd : #3b82f699;
+        }
+        Rectangle {
+            x: parent.width - 4px; y: 0; width: 4px; height: 100%;
+            background: vb.selected ? #93c5fd : #3b82f699;
+        }
+
+        VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 6px;
+            spacing: 2px;
+
+            Text {
+                text: vb.label;
+                color: #f8fafc;
+                font-size: 11px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: vb.sublabel;
+                color: #93c5fd;
+                font-size: 10px;
+                overflow: elide;
+            }
+        }
+
+        if vb.retime-badge != "" && vb.w > 48px : Rectangle {
+            x: parent.width - self.width - 6px;
+            y: 5px;
+            width: rt-txt.preferred-width + 10px;
+            height: 16px;
+            border-radius: 4px;
+            background: #3b82f655;
+            border-width: 1px;
+            border-color: #93c5fd88;
+            rt-txt := Text {
+                text: vb.retime-badge;
+                color: #eff6ff;
+                font-size: 9px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // MoshEffectClip blocks with dense dark translucent backing (#141822D9) and semantic accent borders
+    for fx in root.fx-blocks : Rectangle {
+        x: fx.x;
+        y: fx.y;
+        width: fx.w;
+        height: fx.h;
+        border-radius: 6px;
+        background: #141822D9;
+        border-width: fx.selected ? 2px : 1px;
+        border-color: fx.selected ? #fde047 : (!fx.enabled ? #ffffff22 : (
+            fx.effect-type == "Drop I-Frame" ? #ef4444cc : (
+            fx.effect-type == "Hold P-Frame" ? #f59e0bcc : (
+            fx.effect-type == "MV Boost" ? #8b5cf6cc : (
+            fx.effect-type == "Motion Transfer" ? #10b981cc : #ec4899cc
+        )))));
+        clip: true;
+
+        // Envelope Fade In / Fade Out shaded polygon
+        if fx.w > 12px && (fx.fade-in-px > 0px || fx.fade-out-px > 0px) : Path {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: 100;
+            viewbox-height: 100;
+            fill: #ffffff18;
+            stroke: #ffffff66;
+            stroke-width: 1.5px;
+            MoveTo { x: 0; y: 100; }
+            LineTo { x: 100.0 * (fx.fade-in-px / max(1px, fx.w)); y: 0; }
+            LineTo { x: 100.0 * (1.0 - fx.fade-out-px / max(1px, fx.w)); y: 0; }
+            LineTo { x: 100; y: 100; }
+            Close {}
+        }
+
+        // Left accent stripe
+        Rectangle {
+            x: 0; y: 0; width: 4px; height: 100%;
+            background: !fx.enabled ? #4b5563 : (
+                fx.effect-type == "Drop I-Frame" ? #ef4444 : (
+                fx.effect-type == "Hold P-Frame" ? #f59e0b : (
+                fx.effect-type == "MV Boost" ? #8b5cf6 : (
+                fx.effect-type == "Motion Transfer" ? #10b981 : #ec4899
+            ))));
+        }
+
+        VerticalLayout {
+            padding-left: 10px;
+            padding-right: 8px;
+            padding-top: 4px;
+            spacing: 1px;
+
+            Text {
+                text: fx.enabled ? fx.label : fx.label + " (OFF)";
+                color: fx.enabled ? #f8fafc : #9ca3af;
+                font-size: 11px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: fx.sublabel;
+                color: fx.enabled ? #cbd5e1 : #6b7280;
+                font-size: 9px;
+                overflow: elide;
+            }
+        }
+
+        // Top-left Fade In handle (8x8 px)
+        if fx.w >= 20px : Rectangle {
+            x: clamp(fx.fade-in-px - 4px, 0px, fx.w - 8px);
+            y: 0px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: #f8fafc;
+            border-width: 1px;
+            border-color: #0f172a;
+        }
+
+        // Top-right Fade Out handle (8x8 px)
+        if fx.w >= 20px : Rectangle {
+            x: clamp(fx.w - fx.fade-out-px - 4px, 0px, fx.w - 8px);
+            y: 0px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: #f8fafc;
+            border-width: 1px;
+            border-color: #0f172a;
+        }
+    }
+
+    // Vertical Snap Guide Line
+    if root.snap-line-visible : Rectangle {
+        x: root.snap-line-x;
+        y: 42px;
+        width: 1px;
+        height: parent.height - 42px;
+        background: #38bdf8cc;
+    }
+
+    // Red Playhead line + badge (starting at ruler y: 42px)
+    Rectangle {
+        x: root.playhead-x - 1px;
+        y: 42px;
+        width: 2px;
+        height: parent.height - 42px;
+        background: #ef4444;
+    }
+
+    Rectangle {
+        x: root.playhead-x - 24px;
+        y: 45px;
+        width: 48px;
+        height: 18px;
+        border-radius: 4px;
+        background: #ef4444;
+
+        Text {
+            text: "F " + root.playhead-frame;
+            color: #ffffff;
+            font-size: 10px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

@@ -1,0 +1,159 @@
+import { MoshyIcons, StrokeIcon } from "icons.slint";
+
+component SpeedPresetBtn inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 24px;
+    horizontal-stretch: 1;
+    border-radius: 5px;
+    background: active ? #3b82f644 : (touch.has-hover ? #ffffff1a : #ffffff0e);
+    border-width: 1px;
+    border-color: active ? #3b82f6aa : #ffffff1a;
+
+    Text {
+        text: root.label;
+        color: active ? #ffffff : #cbd5e1;
+        font-size: 11px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ClipPopover inherits Rectangle {
+    in property <bool> open: false;
+    in property <length> pop-x: 200px;
+    in property <length> pop-y: 200px;
+    in property <length> container-w: 1360px;
+    in property <length> container-h: 820px;
+    in property <string> clip-title: "Clip Speed & Reverse";
+    in property <bool> reversed: false;
+    in property <float> speed: 1.0;
+
+    callback close();
+    callback toggle-reverse();
+    callback set-speed(float);
+
+    visible: root.open;
+    x: min(root.pop-x, max(12px, root.container-w - self.width - 12px));
+    y: min(root.pop-y, max(52px, root.container-h - self.height - 12px));
+    width: 268px;
+    height: body.preferred-height;
+    background: #181920f4;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: #3b82f666;
+
+    TouchArea {}
+
+    body := VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            Text {
+                text: root.clip-title;
+                color: #f3f4f6;
+                font-size: 12px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 5px;
+                background: close-t.has-hover ? #ffffff1e : transparent;
+                StrokeIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 14px;
+                    height: 14px;
+                    commands: MoshyIcons.close;
+                    stroke: close-t.has-hover ? #FFFFFF : #E2E8F0;
+                }
+                close-t := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.close(); }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 28px;
+            border-radius: 5px;
+            background: root.reversed ? #3b82f638 : #ffffff0e;
+            border-width: 1px;
+            border-color: root.reversed ? #3b82f6aa : #ffffff1c;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                alignment: space-between;
+
+                Text {
+                    text: "Реверс (Reverse)";
+                    color: #e5e7eb;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.reversed ? "ON" : "OFF";
+                    color: root.reversed ? #93c5fd : #6b7280;
+                    font-size: 10px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggle-reverse(); }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: space-between;
+            Text { text: "Скорость"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle {
+                    width: 24px; height: 22px; border-radius: 4px;
+                    background: sp-minus.has-hover ? #ffffff24 : #ffffff12;
+                    Text { text: "-"; color: #eef0f6; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    sp-minus := TouchArea { mouse-cursor: pointer; clicked => { root.set-speed(max(0.25, round((root.speed - 0.25) * 100.0) / 100.0)); } }
+                }
+                Text {
+                    text: round(root.speed * 100.0) / 100.0 + "x";
+                    color: #ffffff;
+                    font-size: 11px;
+                    width: 40px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 24px; height: 22px; border-radius: 4px;
+                    background: sp-plus.has-hover ? #ffffff24 : #ffffff12;
+                    Text { text: "+"; color: #eef0f6; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    sp-plus := TouchArea { mouse-cursor: pointer; clicked => { root.set-speed(min(4.0, round((root.speed + 0.25) * 100.0) / 100.0)); } }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            SpeedPresetBtn { label: "0.5x"; active: abs(root.speed - 0.5) < 0.02; clicked => { root.set-speed(0.5); } }
+            SpeedPresetBtn { label: "1.0x"; active: abs(root.speed - 1.0) < 0.02; clicked => { root.set-speed(1.0); } }
+            SpeedPresetBtn { label: "1.5x"; active: abs(root.speed - 1.5) < 0.02; clicked => { root.set-speed(1.5); } }
+            SpeedPresetBtn { label: "2.0x"; active: abs(root.speed - 2.0) < 0.02; clicked => { root.set-speed(2.0); } }
+        }
+    }
+}

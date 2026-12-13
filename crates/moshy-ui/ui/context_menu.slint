@@ -1,0 +1,209 @@
+import { MoshyIcons, StrokeIcon } from "icons.slint";
+
+component ContextMenuItem inherits Rectangle {
+    in property <string> label;
+    in property <string> shortcut: "";
+    in property <string> icon-path: "";
+    in property <color> icon-color: #E2E8F0;
+    in property <bool> danger: false;
+    callback triggered();
+
+    height: 28px;
+    border-radius: 5px;
+    background: touch.has-hover ? (danger ? #ef444438 : #3b82f644) : transparent;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        if root.icon-path != "" : StrokeIcon {
+            y: (parent.height - self.height) / 2;
+            width: 14px;
+            height: 14px;
+            commands: root.icon-path;
+            stroke: touch.has-hover ? #FFFFFF : root.icon-color;
+        }
+        Text {
+            text: root.label;
+            color: root.danger ? #fca5a5 : #eef0f6;
+            font-size: 12px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if root.shortcut != "" : Text {
+            text: root.shortcut;
+            color: #8c92a4;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.triggered(); }
+    }
+}
+
+export component ContextMenuOverlay inherits Rectangle {
+    in property <bool> open: false;
+    in property <length> menu-x: 100px;
+    in property <length> menu-y: 100px;
+    in property <bool> has-target: false;
+    in property <bool> target-is-fx: false;
+    in property <bool> has-baked-at-playhead: false;
+
+    callback close();
+    callback import-video();
+    callback paste-video();
+    callback add-fx(string);
+    callback bake-current-frame();
+    callback delete-baked-frame();
+    callback focus-timeline();
+    callback split-at-playhead();
+    callback duplicate-target();
+    callback edit-fx-params();
+    callback toggle-clip-reverse();
+    callback open-clip-popover();
+    callback toggle-target-enabled();
+    callback delete-target();
+
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    // Click outside to close
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.close(); }
+    }
+
+    Rectangle {
+        x: min(root.menu-x, max(0px, parent.width - self.width - 12px));
+        y: min(root.menu-y, max(0px, parent.height - self.height - 12px));
+        width: 248px;
+        height: menu-layout.preferred-height;
+        background: #1a1b22f2;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: #ffffff24;
+
+        // Absorb clicks inside menu
+        TouchArea {}
+
+        menu-layout := VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+
+            if !root.has-target : ContextMenuItem {
+                label: "Import Video...";
+                shortcut: "Ctrl+I";
+                icon-path: MoshyIcons.import-video;
+                triggered => { root.close(); root.import-video(); }
+            }
+            if !root.has-target : ContextMenuItem {
+                label: "Paste Video";
+                shortcut: "Ctrl+V";
+                icon-path: MoshyIcons.paste-video;
+                triggered => { root.close(); root.paste-video(); }
+            }
+            if !root.has-target : Rectangle { height: 1px; background: #ffffff18; }
+            if !root.has-target : ContextMenuItem {
+                label: "Add Drop I-Frame";
+                icon-path: MoshyIcons.fx-drop-i;
+                icon-color: #fca5a5;
+                triggered => { root.close(); root.add-fx("drop_i"); }
+            }
+            if !root.has-target : ContextMenuItem {
+                label: "Add Hold P-Frame";
+                icon-path: MoshyIcons.fx-hold-p;
+                icon-color: #fcd34d;
+                triggered => { root.close(); root.add-fx("hold_p"); }
+            }
+            if !root.has-target : ContextMenuItem {
+                label: "Add MV Boost";
+                icon-path: MoshyIcons.fx-mv-boost;
+                icon-color: #c4b5fd;
+                triggered => { root.close(); root.add-fx("mv_boost"); }
+            }
+            if !root.has-target : ContextMenuItem {
+                label: "Add Byte Glitch";
+                icon-path: MoshyIcons.fx-byte-glitch;
+                icon-color: #f9a8d4;
+                triggered => { root.close(); root.add-fx("byte_glitch"); }
+            }
+            if !root.has-target : ContextMenuItem {
+                label: "Создать FX: Motion Transfer";
+                icon-path: MoshyIcons.fx-motion-transfer;
+                icon-color: #10B981;
+                triggered => { root.close(); root.add-fx("motion_transfer"); }
+            }
+            if !root.has-target : Rectangle { height: 1px; background: #ffffff18; }
+            if !root.has-target : ContextMenuItem {
+                label: "Запечь текущий кадр (B)";
+                shortcut: "B";
+                icon-path: MoshyIcons.bake-iframe;
+                icon-color: #F59E0B;
+                triggered => { root.close(); root.bake-current-frame(); }
+            }
+            if !root.has-target && root.has-baked-at-playhead : ContextMenuItem {
+                label: "Удалить запечённый I-Frame";
+                icon-path: MoshyIcons.trash;
+                icon-color: #fca5a5;
+                danger: true;
+                triggered => { root.close(); root.delete-baked-frame(); }
+            }
+            if !root.has-target : ContextMenuItem {
+                label: "Focus Timeline";
+                shortcut: "2×Ctrl";
+                icon-path: MoshyIcons.focus-timeline;
+                triggered => { root.close(); root.focus-timeline(); }
+            }
+
+            // Target item actions
+            if root.has-target : ContextMenuItem {
+                label: "Split at Playhead";
+                shortcut: "Ctrl+B";
+                icon-path: MoshyIcons.split-clip;
+                triggered => { root.close(); root.split-at-playhead(); }
+            }
+            if root.has-target : ContextMenuItem {
+                label: "Duplicate";
+                icon-path: MoshyIcons.duplicate;
+                triggered => { root.close(); root.duplicate-target(); }
+            }
+            if root.has-target && !root.target-is-fx : ContextMenuItem {
+                label: "Реверс клипа (Reverse)";
+                icon-path: MoshyIcons.undo;
+                icon-color: #93c5fd;
+                triggered => { root.close(); root.toggle-clip-reverse(); }
+            }
+            if root.has-target && !root.target-is-fx : ContextMenuItem {
+                label: "Скорость и реверс...";
+                icon-path: MoshyIcons.fx-params;
+                icon-color: #93c5fd;
+                triggered => { root.close(); root.open-clip-popover(); }
+            }
+            if root.has-target && root.target-is-fx : ContextMenuItem {
+                label: "FX Parameters...";
+                icon-path: MoshyIcons.fx-params;
+                triggered => { root.close(); root.edit-fx-params(); }
+            }
+            if root.has-target && root.target-is-fx : ContextMenuItem {
+                label: "Toggle Enabled / Drop I";
+                icon-path: MoshyIcons.eye;
+                triggered => { root.close(); root.toggle-target-enabled(); }
+            }
+            if root.has-target : Rectangle { height: 1px; background: #ffffff18; }
+            if root.has-target : ContextMenuItem {
+                label: "Delete";
+                shortcut: "Del";
+                icon-path: MoshyIcons.trash;
+                icon-color: #fca5a5;
+                danger: true;
+                triggered => { root.close(); root.delete-target(); }
+            }
+        }
+    }
+}

@@ -1,0 +1,81 @@
+// Unified Lucide/Tabler-inspired SVG icon set for Moshy (Slint 1.9+)
+// All paths share a 24x24 coordinate grid (viewbox 0 0 24 24).
+// Outline icons are designed for stroke-width: 2px; filled icons (play, pause) use fill.
+
+export global MoshyIcons {
+    // ── Brand & Topbar ────────────────────────────────────────────────────────
+    out property <string> brand-logo: "M14 36 H19 V81 H64 V86 H14 Z M24 26 H29 V71 H74 V76 H24 Z M34 16 H39 V61 H84 V66 H34 Z M44 6 H94 V56 H44 Z";
+    out property <string> chevron-down: "M6 9l6 6 6-6";
+    out property <string> ram-warning: "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z M12 9v4 M12 17h0.01";
+
+    // ── Window Controls (24x24) ───────────────────────────────────────────────
+    out property <string> win-minimize: "M5 12h14";
+    out property <string> win-maximize: "M5 5h14v14H5V5z";
+    out property <string> win-restore: "M4 8h12v12H4V8z M8 8V4h12v12h-4";
+    out property <string> win-close: "M6 6l12 12 M18 6L6 18";
+
+    // ── Player Bar Transport & Viewport Toggles ───────────────────────────────
+    out property <string> seek-back-5s: "M11 17l-5-5 5-5 M18 17l-5-5 5-5";
+    out property <string> step-back: "M5 5v14 M19 5l-9 7 9 7V5z";
+    out property <string> play: "M7 4.5l12 7.5-12 7.5V4.5z";
+    out property <string> pause: "M6 4h4v16H6V4z M14 4h4v16h-4V4z";
+    out property <string> spinner: "M12 3a9 9 0 1 1-9 9";
+    out property <string> step-forward: "M5 5l9 7-9 7V5z M19 5v14";
+    out property <string> seek-forward-5s: "M6 17l5-5-5-5 M13 17l5-5-5-5";
+    out property <string> loop: "M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3";
+    out property <string> motion-vectors: "M4 9l5-5 M5 4h4v4 M4 17l6-6 M6 11h4v4 M11 20l9-9 M15 11h5v5";
+
+    // ── Datamosh FX Icons ─────────────────────────────────────────────────────
+    out property <string> fx-drop-i: "M12 3l8 9-8 9-8-9 8-9z M4 4l16 16";
+    out property <string> fx-hold-p: "M4 5h12v14H4V5z M16 8h4v11h-4 M8 9v6 M12 9v6";
+    out property <string> fx-mv-boost: "M13 2L4 14h7l-1 8 9-12h-7l1-8z";
+    out property <string> fx-byte-glitch: "M3 7h11 M10 12h11 M3 17h13 M17 5l-3 4h4l-3 5";
+    out property <string> fx-motion-transfer: "M5 12h14 M13 6l6 6-6 6 M3 7v10";
+    out property <string> bake-iframe: "M12 2l7 6-7 14-7-14 7-6z";
+
+    // ── Context Menu, Timeline & FX Inspector ─────────────────────────────────
+    out property <string> import-video: "M3 6h14v12H3V6z M17 10l4-2v8l-4-2 M10 9v6 M7 12h6";
+    out property <string> paste-video: "M9 4h6v3H9V4z M9 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3";
+    out property <string> eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6z";
+    out property <string> eye-off: "M9.88 9.88a3 3 0 1 0 4.24 4.24 M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68 M6.61 6.61A13.52 13.52 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61 M2 2l20 20";
+    out property <string> clip-seam: "M3 6h6v12H3 M21 6h-6v12h6 M12 3v18";
+    out property <string> split-clip: "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M20 4L8.12 15.88 M14.47 14.48L20 20 M8.12 8.12L12 12";
+    out property <string> duplicate: "M8 8h12v12H8V8z M4 16H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v1";
+    out property <string> fx-params: "M4 7h6 M14 7h6 M10 5v4 M4 17h8 M16 17h4 M12 15v4";
+    out property <string> trash: "M3 6h18 M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2 M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6 M10 11v6 M14 11v6";
+    out property <string> close: "M6 6l12 12 M18 6L6 18";
+    out property <string> random-seed: "M16 3h5v5 M4 20L21 3 M21 16v5h-5 M15 15l6 6 M4 4l5 5";
+    out property <string> focus-timeline: "M15 3h6v6 M9 21H3v-6 M21 3l-7 7 M3 21l7-7";
+
+    // ── Project Menu Actions ──────────────────────────────────────────────────
+    out property <string> new-project: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6z M14 2v6h6 M12 18v-6 M9 15h6";
+    out property <string> open-project: "M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z";
+    out property <string> save-project: "M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z M17 21v-8H7v8 M7 3v5h8";
+    out property <string> export-mp4: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M17 8l-5-5-5 5 M12 3v12";
+    out property <string> undo: "M3 7v6h6 M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13";
+    out property <string> redo: "M21 7v6h-6 M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7";
+    out property <string> reset-zoom: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.35-4.35 M8 11h6";
+}
+
+export component StrokeIcon inherits Path {
+    width: 16px;
+    height: 16px;
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: transparent;
+    stroke: #d1d5db;
+    stroke-width: 2px;
+}
+
+export component FillIcon inherits Path {
+    width: 16px;
+    height: 16px;
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: #ffffff;
+    stroke: transparent;
+}

@@ -1,0 +1,55 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+
+# Build, release, and installer artifacts
+/dist/
+/build/
+/out/
+*.exe
+*.msi
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+
+# Moshy runtime cache, projects, and media files
+/Cache/
+/Projects/
+recent_projects.json
+*.moshy
+*.avi
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.m4v
+*.yuv
+*.wav
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.autosave.tmp
+/tmp/
+/temp/
+
+# Windows / OS metadata
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# IDEs and editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Environment files
+.env
+.env.*

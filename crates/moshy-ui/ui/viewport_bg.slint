@@ -1,0 +1,42 @@
+export component ViewportBg inherits Rectangle {
+    in property <image> frame-image;
+    in property <bool> has-frame: false;
+    in property <string> format-badge: "1920×1080 • 30 fps";
+
+    background: #0D0F14;
+
+    if root.has-frame : Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        source: root.frame-image;
+        image-fit: contain;
+    }
+
+    if !root.has-frame : VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+
+        Text {
+            text: "MOSHY";
+            color: #1E2433;
+            font-size: 32px;
+            font-weight: 800;
+            letter-spacing: 6px;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "Перетащите видео сюда или нажмите Ctrl+I";
+            color: #4B5568;
+            font-size: 13px;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.format-badge;
+            color: #363E4F;
+            font-size: 11px;
+            horizontal-alignment: center;
+        }
+    }
+}

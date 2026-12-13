@@ -1,0 +1,485 @@
+import { Topbar, RecentProjectItem } from "topbar.slint";
+import { ViewportBg } from "viewport_bg.slint";
+import { InfiniteCanvas, GridLineItem, TimelineBlockItem } from "canvas.slint";
+import { ContextMenuOverlay } from "context_menu.slint";
+import { FxPopover } from "fx_popover.slint";
+import { ClipPopover } from "clip_popover.slint";
+import { PlayerBar } from "player_bar.slint";
+import { MoshyIcons } from "icons.slint";
+
+export { GridLineItem, TimelineBlockItem, RecentProjectItem }
+
+export component MainWindow inherits Window {
+    title: "Moshy";
+    icon: @image-url("../assets/moshy.png");
+    no-frame: true;
+    background: #0D0F14;
+    preferred-width: 1360px;
+    preferred-height: 820px;
+    min-width: 800px;
+    min-height: 520px;
+
+    init => {
+        root-focus.focus();
+    }
+
+    in property <string> project-name: "Untitled";
+    in property <bool> project-dirty: false;
+    in property <string> low-ram-warning: "";
+    in property <bool> exporting: false;
+    in property <string> export-status: "";
+    in property <string> topbar-notice: "";
+    in property <[RecentProjectItem]> recent-projects;
+    in property <string> app-version: "Moshy v0.1.0";
+    in property <bool> window-maximized: false;
+    in-out property <bool> clean-preview-mode: false;
+
+    // PlayerBar properties
+    in property <bool> is-playing: false;
+    in property <bool> loop-enabled: true;
+    in property <bool> show-motion-vectors: false;
+    in property <string> timecode: "00:00:00:00";
+    in property <string> vop-badge: "--";
+    in property <bool> is-prerendering: false;
+    in property <float> spinner-angle: 0.0;
+    in property <string> preview-quality-label: "2x";
+    in property <int> preview-quality-index: 2;
+
+    in property <[GridLineItem]> grid-v-lines;
+    in property <[GridLineItem]> grid-h-lines;
+    in property <[TimelineBlockItem]> video-blocks;
+    in property <[TimelineBlockItem]> fx-blocks;
+    in property <[length]> iframe-markers;
+    in property <[length]> baked-markers;
+    in property <length> playhead-x: 160px;
+    in property <int> playhead-frame: 0;
+    in property <length> origin-y: 420px;
+    in property <bool> snap-line-visible: false;
+    in property <length> snap-line-x: 0px;
+    in property <bool> hover-trim-edge: false;
+
+    in property <string> format-badge: "Auto Format";
+    in property <image> frame-image;
+    in property <bool> has-frame: false;
+
+    // Context menu properties
+    in property <bool> ctx-open: false;
+    in property <length> ctx-x: 100px;
+    in property <length> ctx-y: 100px;
+    in property <bool> ctx-has-target: false;
+    in property <bool> ctx-target-is-fx: false;
+    in property <bool> has-baked-at-playhead: false;
+
+    // Floating FX Inspector Popover properties
+    in property <bool> fx-pop-open: false;
+    in property <length> fx-pop-x: 200px;
+    in property <length> fx-pop-y: 200px;
+    in property <string> fx-pop-title: "FX Inspector";
+    in property <string> fx-pop-kind: "drop_i";
+    in property <bool> fx-pop-enabled: true;
+    in property <float> fx-pop-param-a: 1.0;
+    in property <float> fx-pop-param-b: 32.0;
+    in property <bool> fx-pop-flag-a: false;
+    in property <bool> fx-pop-flag-b: true;
+    in property <string> fx-pop-donor-label: "Авто (другой слой)";
+    in property <int> fx-pop-fade-in: 0;
+    in property <int> fx-pop-fade-out: 0;
+
+    // Floating Clip Speed & Reverse Popover properties
+    in property <bool> clip-pop-open: false;
+    in property <length> clip-pop-x: 200px;
+    in property <length> clip-pop-y: 200px;
+    in property <string> clip-pop-title: "Clip Speed & Reverse";
+    in property <bool> clip-pop-reversed: false;
+    in property <float> clip-pop-speed: 1.0;
+
+    callback request-window-drag();
+    public function focus-root() { root-focus.focus(); }
+    callback minimize-window();
+    callback toggle-maximize();
+    callback close-window();
+
+    callback new-project();
+    callback open-project();
+    callback open-recent-project(int);
+    callback clear-recent-projects();
+    callback save-project();
+    callback save-project-as();
+    callback import-video();
+    callback paste-video();
+    callback export-mp4();
+    callback undo();
+    callback redo();
+    callback ctrl-key-pressed();
+    callback ctrl-key-released();
+    callback other-key-pressed();
+    callback reset-zoom();
+    callback bake-current-frame();
+    callback delete-baked-frame();
+    callback cycle-donor-clip();
+
+    callback canvas-pan(length, length);
+    callback canvas-zoom(length, length, float, bool);
+    callback canvas-pointer-down(length, length);
+    callback canvas-pointer-move(length, length);
+    callback canvas-pointer-up();
+    callback canvas-hover(length, length);
+    callback canvas-double-click(length, length);
+    callback open-context-menu(length, length);
+    callback close-context-menu();
+
+    callback add-fx-from-menu(string);
+    callback split-at-playhead();
+    callback duplicate-selected();
+    callback edit-fx-params();
+    callback toggle-selected-enabled();
+    callback delete-selected();
+
+    callback close-fx-popover();
+    callback update-fx-params(float, float, bool, bool);
+    callback update-fx-fades(int, int);
+
+    callback toggle-clip-reverse();
+    callback open-clip-popover();
+    callback close-clip-popover();
+    callback set-clip-speed(float);
+
+    callback viewport-resized(length, length);
+    callback step-frame(int);
+    callback step-seconds(int);
+
+    callback toggle-play();
+    callback shuttle-j();
+    callback shuttle-k();
+    callback shuttle-l();
+    callback toggle-loop();
+    callback toggle-motion-vectors();
+    callback trigger-prerender();
+    callback select-preview-quality(int);
+    callback jump-home();
+    callback jump-end();
+
+    root-focus := FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-released(event) => {
+            if event.text == Key.Control {
+                root.ctrl-key-released();
+                return accept;
+            }
+            reject
+        }
+
+        key-pressed(event) => {
+            if event.text == Key.Control {
+                root.ctrl-key-pressed();
+                return accept;
+            }
+            root.other-key-pressed();
+
+            if event.text == Key.F1 {
+                root.clean-preview-mode = !root.clean-preview-mode;
+                return accept;
+            }
+
+            // Space (without Ctrl/Alt) -> Play/Pause
+            if (event.text == " " || event.text == Key.Space) && !event.modifiers.control && !event.modifiers.alt {
+                root.toggle-play();
+                return accept;
+            }
+
+            // Ctrl-modified shortcuts (Latin + Russian layout)
+            if event.modifiers.control {
+                if event.text.to-lowercase() == "z" || event.text.to-lowercase() == "я" {
+                    if event.modifiers.shift {
+                        root.redo();
+                    } else {
+                        root.undo();
+                    }
+                    return accept;
+                }
+                if event.text.to-lowercase() == "y" || event.text.to-lowercase() == "н" {
+                    root.redo();
+                    return accept;
+                }
+                if event.text.to-lowercase() == "s" || event.text.to-lowercase() == "ы" {
+                    if event.modifiers.shift {
+                        root.export-mp4();
+                    } else {
+                        root.save-project();
+                    }
+                    return accept;
+                }
+                if event.text.to-lowercase() == "o" || event.text.to-lowercase() == "щ" {
+                    root.open-project();
+                    return accept;
+                }
+                if event.text.to-lowercase() == "n" || event.text.to-lowercase() == "т" {
+                    root.new-project();
+                    return accept;
+                }
+                if event.text.to-lowercase() == "i" || event.text.to-lowercase() == "ш" {
+                    root.import-video();
+                    return accept;
+                }
+                if event.text.to-lowercase() == "v" || event.text.to-lowercase() == "м" {
+                    root.paste-video();
+                    return accept;
+                }
+                if event.text.to-lowercase() == "b" || event.text.to-lowercase() == "и" {
+                    root.split-at-playhead();
+                    return accept;
+                }
+            }
+
+            // Unmodified single-key shortcuts (Latin + Russian layout)
+            if !event.modifiers.control && !event.modifiers.alt {
+                if event.text.to-lowercase() == "k" || event.text.to-lowercase() == "л" {
+                    root.toggle-play();
+                    return accept;
+                }
+                if event.text.to-lowercase() == "j" || event.text.to-lowercase() == "о" {
+                    root.shuttle-j();
+                    return accept;
+                }
+                if event.text.to-lowercase() == "l" || event.text.to-lowercase() == "д" {
+                    root.shuttle-l();
+                    return accept;
+                }
+                if event.text.to-lowercase() == "m" || event.text.to-lowercase() == "ь" {
+                    root.toggle-motion-vectors();
+                    return accept;
+                }
+                if event.text.to-lowercase() == "b" || event.text.to-lowercase() == "и" {
+                    root.bake-current-frame();
+                    return accept;
+                }
+            }
+
+            if event.text == Key.Return {
+                root.trigger-prerender();
+                return accept;
+            }
+            if event.text == Key.Home {
+                root.jump-home();
+                return accept;
+            }
+            if event.text == Key.End {
+                root.jump-end();
+                return accept;
+            }
+            if event.text == Key.Delete || event.text == Key.Backspace {
+                root.delete-selected();
+                return accept;
+            }
+            if event.text == Key.LeftArrow {
+                if event.modifiers.shift {
+                    root.step-seconds(-5);
+                } else {
+                    root.step-frame(-1);
+                }
+                return accept;
+            }
+            if event.text == Key.RightArrow {
+                if event.modifiers.shift {
+                    root.step-seconds(5);
+                } else {
+                    root.step-frame(1);
+                }
+                return accept;
+            }
+            reject
+        }
+
+        // 100% opaque application shell (#0D0F14)
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: #0D0F14;
+            border-radius: root.window-maximized ? 0px : 10px;
+            border-width: root.window-maximized ? 0px : 1px;
+            border-color: #ffffff1f;
+            clip: true;
+
+            // Layer 0: Full-window Static Video Preview Background
+            ViewportBg {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                frame-image: root.frame-image;
+                has-frame: root.has-frame;
+                format-badge: root.format-badge;
+            }
+
+            // Layer 1: Transparent Infinite 2D Canvas (hidden in clean_preview_mode, 0.42 opacity during Play)
+            InfiniteCanvas {
+                visible: !root.clean-preview-mode;
+                opacity: root.is-playing ? 0.42 : 1.0;
+                animate opacity { duration: 160ms; }
+
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+
+                v-lines: root.grid-v-lines;
+                h-lines: root.grid-h-lines;
+                video-blocks: root.video-blocks;
+                fx-blocks: root.fx-blocks;
+                iframe-markers: root.iframe-markers;
+                baked-markers: root.baked-markers;
+                playhead-x: root.playhead-x;
+                playhead-frame: root.playhead-frame;
+                origin-y: root.origin-y;
+                snap-line-visible: root.snap-line-visible;
+                snap-line-x: root.snap-line-x;
+                hover-trim-edge: root.hover-trim-edge;
+
+                pan(dx, dy) => { root.canvas-pan(dx, dy); root-focus.focus(); }
+                zoom(cx, cy, delta, ctrl) => { root.canvas-zoom(cx, cy, delta, ctrl); root-focus.focus(); }
+                canvas-pointer-down(sx, sy) => { root.canvas-pointer-down(sx, sy); root-focus.focus(); }
+                canvas-pointer-move(sx, sy) => { root.canvas-pointer-move(sx, sy); }
+                canvas-pointer-up() => { root.canvas-pointer-up(); root-focus.focus(); }
+                canvas-hover(sx, sy) => { root.canvas-hover(sx, sy); }
+                canvas-double-click(sx, sy) => { root.canvas-double-click(sx, sy); root-focus.focus(); }
+                open-context-menu(sx, sy) => { root.open-context-menu(sx, sy); root-focus.focus(); }
+                viewport-resized(w, h) => { root.viewport-resized(w, h); }
+            }
+
+            // Layer 2: Floating FX Inspector Popover
+            FxPopover {
+                open: root.fx-pop-open && !root.clean-preview-mode;
+                pop-x: root.fx-pop-x;
+                pop-y: root.fx-pop-y;
+                container-w: parent.width;
+                container-h: parent.height;
+                fx-title: root.fx-pop-title;
+                fx-kind: root.fx-pop-kind;
+                fx-enabled: root.fx-pop-enabled;
+                param-a: root.fx-pop-param-a;
+                param-b: root.fx-pop-param-b;
+                flag-a: root.fx-pop-flag-a;
+                flag-b: root.fx-pop-flag-b;
+                donor-label: root.fx-pop-donor-label;
+                fade-in-frames: root.fx-pop-fade-in;
+                fade-out-frames: root.fx-pop-fade-out;
+
+                close => { root.close-fx-popover(); root-focus.focus(); }
+                toggle-enabled => { root.toggle-selected-enabled(); root-focus.focus(); }
+                update-params(pa, pb, fa, fb) => { root.update-fx-params(pa, pb, fa, fb); root-focus.focus(); }
+                update-fades(fi, fo) => { root.update-fx-fades(fi, fo); root-focus.focus(); }
+                cycle-donor-clip => { root.cycle-donor-clip(); root-focus.focus(); }
+            }
+
+            // Layer 2b: Floating Clip Speed & Reverse Popover
+            ClipPopover {
+                open: root.clip-pop-open && !root.clean-preview-mode;
+                pop-x: root.clip-pop-x;
+                pop-y: root.clip-pop-y;
+                container-w: parent.width;
+                container-h: parent.height;
+                clip-title: root.clip-pop-title;
+                reversed: root.clip-pop-reversed;
+                speed: root.clip-pop-speed;
+
+                close => { root.close-clip-popover(); root-focus.focus(); }
+                toggle-reverse => { root.toggle-clip-reverse(); root-focus.focus(); }
+                set-speed(sp) => { root.set-clip-speed(sp); root-focus.focus(); }
+            }
+
+            // Layer 3: Floating Context Menu
+            ContextMenuOverlay {
+                open: root.ctx-open && !root.clean-preview-mode;
+                menu-x: root.ctx-x;
+                menu-y: root.ctx-y;
+                has-target: root.ctx-has-target;
+                target-is-fx: root.ctx-target-is-fx;
+                has-baked-at-playhead: root.has-baked-at-playhead;
+
+                close => { root.close-context-menu(); root-focus.focus(); }
+                import-video => { root.import-video(); root-focus.focus(); }
+                paste-video => { root.paste-video(); root-focus.focus(); }
+                add-fx(kind) => { root.add-fx-from-menu(kind); root-focus.focus(); }
+                bake-current-frame => { root.bake-current-frame(); root-focus.focus(); }
+                delete-baked-frame => { root.delete-baked-frame(); root-focus.focus(); }
+                split-at-playhead => { root.split-at-playhead(); root-focus.focus(); }
+                duplicate-target => { root.duplicate-selected(); root-focus.focus(); }
+                edit-fx-params => { root.edit-fx-params(); root-focus.focus(); }
+                toggle-clip-reverse => { root.toggle-clip-reverse(); root-focus.focus(); }
+                open-clip-popover => { root.open-clip-popover(); root-focus.focus(); }
+                toggle-target-enabled => { root.toggle-selected-enabled(); root-focus.focus(); }
+                delete-target => { root.delete-selected(); root-focus.focus(); }
+            }
+
+            // Layer 4: Floating Bottom PlayerBar (hidden in clean_preview_mode, 0.65 opacity during Play)
+            PlayerBar {
+                visible: !root.clean-preview-mode;
+                opacity: root.is-playing ? 0.65 : 1.0;
+                animate opacity { duration: 160ms; }
+
+                width: min(740px, parent.width - 32px);
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height - 16px;
+                is-playing: root.is-playing;
+                loop-enabled: root.loop-enabled;
+                show-motion-vectors: root.show-motion-vectors;
+                timecode: root.timecode;
+                vop-badge: root.vop-badge;
+                is-prerendering: root.is-prerendering;
+                spinner-angle: root.spinner-angle;
+                preview-quality-label: root.preview-quality-label;
+                preview-quality-index: root.preview-quality-index;
+
+                toggle-play => { root.toggle-play(); root-focus.focus(); }
+                step-back => { root.step-frame(-1); root-focus.focus(); }
+                step-forward => { root.step-frame(1); root-focus.focus(); }
+                step-seconds(s) => { root.step-seconds(s); root-focus.focus(); }
+                toggle-loop => { root.toggle-loop(); root-focus.focus(); }
+                toggle-motion-vectors => { root.toggle-motion-vectors(); root-focus.focus(); }
+                select-preview-quality(idx) => { root.select-preview-quality(idx); root-focus.focus(); }
+            }
+
+            // Layer 5: Translucent Topbar with backdrop-blur (hidden in clean_preview_mode, 0.65 opacity during Play)
+            topbar := Topbar {
+                visible: !root.clean-preview-mode;
+                opacity: root.is-playing ? 0.65 : 1.0;
+                animate opacity { duration: 160ms; }
+
+                x: 0;
+                y: 0;
+                width: 100%;
+                project-name: root.project-name;
+                dirty: root.project-dirty;
+                format-badge: root.format-badge;
+                low-ram-warning: root.low-ram-warning;
+                exporting: root.exporting;
+                export-status: root.export-status;
+                topbar-notice: root.topbar-notice;
+                recent-projects: root.recent-projects;
+                app-version: root.app-version;
+                is-maximized: root.window-maximized;
+
+                request-window-drag => { root.request-window-drag(); }
+                minimize-window => { root.minimize-window(); }
+                toggle-maximize => { root.toggle-maximize(); }
+                close-window => { root.close-window(); }
+                refocus => { root-focus.focus(); }
+
+                new-project => { root.new-project(); root-focus.focus(); }
+                open-project => { root.open-project(); root-focus.focus(); }
+                open-recent-project(idx) => { root.open-recent-project(idx); root-focus.focus(); }
+                clear-recent-projects => { root.clear-recent-projects(); root-focus.focus(); }
+                save-project => { root.save-project(); root-focus.focus(); }
+                save-project-as => { root.save-project-as(); root-focus.focus(); }
+                import-video => { root.import-video(); root-focus.focus(); }
+                paste-video => { root.paste-video(); root-focus.focus(); }
+                export-mp4 => { root.export-mp4(); root-focus.focus(); }
+                undo => { root.undo(); root-focus.focus(); }
+                redo => { root.redo(); root-focus.focus(); }
+                reset-zoom => { root.reset-zoom(); root-focus.focus(); }
+            }
+        }
+    }
+}

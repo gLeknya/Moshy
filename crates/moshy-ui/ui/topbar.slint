@@ -1,0 +1,554 @@
+import { MoshyIcons, StrokeIcon } from "icons.slint";
+
+export struct RecentProjectItem {
+    name: string,
+    format-label: string,
+    path-hint: string,
+}
+
+component DropdownItem inherits Rectangle {
+    in property <string> label;
+    in property <string> shortcut: "";
+    in property <string> icon-path: "";
+    callback triggered();
+
+    height: 28px;
+    border-radius: 4px;
+    background: touch.has-hover ? #3b82f644 : transparent;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        if root.icon-path != "" : StrokeIcon {
+            y: (parent.height - self.height) / 2;
+            width: 14px;
+            height: 14px;
+            commands: root.icon-path;
+            stroke: touch.has-hover ? #ffffff : #E2E8F0;
+        }
+        Text {
+            text: root.label;
+            color: #eef0f6;
+            font-size: 12px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if root.shortcut != "" : Text {
+            text: root.shortcut;
+            color: #8c92a4;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.triggered(); }
+    }
+}
+
+component WinControlButton inherits Rectangle {
+    in property <string> icon-path;
+    in property <bool> is-close: false;
+    callback clicked();
+
+    width: 38px;
+    height: 41px;
+    horizontal-stretch: 0;
+    background: touch.has-hover ? (is-close ? #E81123 : #ffffff18) : transparent;
+
+    StrokeIcon {
+        width: 14px;
+        height: 14px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        stroke: touch.has-hover ? #FFFFFF : #E2E8F0;
+        stroke-width: 1.8px;
+        commands: root.icon-path;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Topbar inherits Rectangle {
+    in property <string> project-name: "Untitled";
+    in property <bool> dirty: false;
+    in property <string> format-badge: "1920×1080 • 30 fps";
+    in property <string> low-ram-warning: "";
+    in property <bool> exporting: false;
+    in property <string> export-status: "";
+    in property <string> topbar-notice: "";
+    in property <[RecentProjectItem]> recent-projects;
+    in property <string> app-version: "Moshy v0.1.0";
+    in property <bool> is-maximized: false;
+    callback request-window-drag();
+    callback minimize-window();
+    callback toggle-maximize();
+    callback close-window();
+    callback refocus();
+
+    callback new-project();
+    callback open-project();
+    callback open-recent-project(int);
+    callback clear-recent-projects();
+    callback save-project();
+    callback save-project-as();
+    callback import-video();
+    callback paste-video();
+    callback export-mp4();
+    callback undo();
+    callback redo();
+    callback focus-timeline();
+    callback reset-zoom();
+
+    height: 42px;
+    background: #11141CB0;
+    backdrop-blur: 18px;
+    border-width: 1px;
+    border-color: #FFFFFF1A;
+
+    // Native drag surface behind controls (only on empty Topbar area)
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        property <bool> drag-armed: false;
+        property <length> press-x: 0px;
+        property <length> press-y: 0px;
+
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                self.press-x = self.mouse-x;
+                self.press-y = self.mouse-y;
+                self.drag-armed = true;
+            } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                self.drag-armed = false;
+                root.refocus();
+            }
+        }
+        moved => {
+            if self.drag-armed && (abs(self.mouse-x - self.press-x) > 3px || abs(self.mouse-y - self.press-y) > 3px) {
+                self.drag-armed = false;
+                root.request-window-drag();
+            }
+        }
+        double-clicked => {
+            self.drag-armed = false;
+            root.toggle-maximize();
+            root.refocus();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 0px;
+        spacing: 8px;
+
+        // Left: Brand mark
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 10px;
+            alignment: start;
+
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 24px;
+                height: 24px;
+                border-radius: 6px;
+                background: #ef4444;
+                Path {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 16px;
+                    height: 16px;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: 100;
+                    viewbox-height: 100;
+                    fill: #ffffff;
+                    stroke: transparent;
+                    commands: MoshyIcons.brand-logo;
+                }
+            }
+
+            Text {
+                text: "MOSHY";
+                color: #ffffff;
+                font-size: 12px;
+                font-weight: 700;
+                letter-spacing: 1.2px;
+                vertical-alignment: center;
+            }
+        }
+
+        // Center: Project Pill (Untitled* + format) with Dropdown menu
+        Rectangle {
+            horizontal-stretch: 0;
+            width: center-pill.width;
+            height: parent.height;
+
+            center-pill := Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: pill-row.preferred-width + 24px;
+                height: 28px;
+                border-radius: 7px;
+                background: pill-touch.has-hover ? #ffffff18 : #ffffff0e;
+                border-width: 1px;
+                border-color: pill-touch.has-hover ? #ffffff30 : #ffffff18;
+
+                pill-row := HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+
+                    Text {
+                        text: root.dirty ? root.project-name + "*" : root.project-name;
+                        color: #f3f4f6;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: "•";
+                        color: #6b7280;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.format-badge;
+                        color: #93c5fd;
+                        font-size: 11px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                    StrokeIcon {
+                        y: (parent.height - self.height) / 2;
+                        width: 14px;
+                        height: 14px;
+                        commands: MoshyIcons.chevron-down;
+                        stroke: pill-touch.has-hover ? #ffffff : #E2E8F0;
+                    }
+                }
+
+                pill-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        project-menu.show();
+                        root.refocus();
+                    }
+                }
+            }
+        }
+
+        // Right: Conditional Low-RAM warning (<1GB) / Export progress + Window controls
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            alignment: end;
+
+            if root.low-ram-warning != "" : Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 22px;
+                width: min(210px, ram-row.preferred-width + 16px);
+                horizontal-stretch: 0;
+                border-radius: 11px;
+                background: #ef444433;
+                border-width: 1px;
+                border-color: #ef444488;
+
+                ram-row := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 5px;
+
+                    StrokeIcon {
+                        y: (parent.height - self.height) / 2;
+                        width: 14px;
+                        height: 14px;
+                        commands: MoshyIcons.ram-warning;
+                        stroke: #fca5a5;
+                    }
+                    Text {
+                        text: root.low-ram-warning;
+                        color: #fca5a5;
+                        font-size: 11px;
+                        font-weight: 600;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.exporting : Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 22px;
+                width: min(170px, exp-lbl.preferred-width + 16px);
+                horizontal-stretch: 0;
+                border-radius: 11px;
+                background: #3b82f633;
+                border-width: 1px;
+                border-color: #3b82f688;
+
+                exp-lbl := Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: 100%;
+                    text: root.export-status;
+                    color: #93c5fd;
+                    font-size: 11px;
+                    overflow: elide;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            if !root.exporting && root.topbar-notice != "" : Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 22px;
+                width: min(190px, notice-lbl.preferred-width + 16px);
+                horizontal-stretch: 0;
+                border-radius: 11px;
+                background: #22c55e22;
+                border-width: 1px;
+                border-color: #22c55e55;
+
+                notice-lbl := Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: 100%;
+                    text: root.topbar-notice;
+                    color: #86efac;
+                    font-size: 11px;
+                    overflow: elide;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                horizontal-stretch: 0;
+                height: 41px;
+                spacing: 0px;
+
+                WinControlButton {
+                    icon-path: MoshyIcons.win-minimize;
+                    clicked => { root.minimize-window(); root.refocus(); }
+                }
+                WinControlButton {
+                    icon-path: root.is-maximized
+                        ? MoshyIcons.win-restore
+                        : MoshyIcons.win-maximize;
+                    clicked => { root.toggle-maximize(); root.refocus(); }
+                }
+                WinControlButton {
+                    icon-path: MoshyIcons.win-close;
+                    is-close: true;
+                    clicked => { root.close-window(); }
+                }
+            }
+        }
+    }
+
+    project-menu := PopupWindow {
+        x: (root.width - 280px) / 2;
+        y: root.height + 2px;
+        width: 280px;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            background: #1b1b22f4;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #ffffff24;
+
+            VerticalLayout {
+                padding: 6px;
+                spacing: 2px;
+
+                DropdownItem {
+                    label: "New Project";
+                    shortcut: "Ctrl+N";
+                    icon-path: MoshyIcons.new-project;
+                    triggered => { project-menu.close(); root.new-project(); root.refocus(); }
+                }
+                DropdownItem {
+                    label: "Open .moshy...";
+                    shortcut: "Ctrl+O";
+                    icon-path: MoshyIcons.open-project;
+                    triggered => { project-menu.close(); root.open-project(); root.refocus(); }
+                }
+                Rectangle { height: 1px; background: #ffffff18; }
+                Rectangle {
+                    height: 20px;
+                    Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        height: 100%;
+                        text: "Недавние проекты";
+                        color: #8c92a4;
+                        font-size: 10px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.recent-projects.length == 0 : Rectangle {
+                    height: 24px;
+                    Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        height: 100%;
+                        text: "Нет недавних проектов";
+                        color: #6b7280;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                }
+                for item[idx] in root.recent-projects : Rectangle {
+                    height: 30px;
+                    border-radius: 4px;
+                    background: rec-touch.has-hover ? #3b82f644 : transparent;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 6px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 1px;
+
+                            Text {
+                                text: item.name;
+                                color: #eef0f6;
+                                font-size: 11px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            if item.format-label != "" : Text {
+                                text: item.format-label;
+                                color: #93c5fd;
+                                font-size: 9px;
+                                overflow: elide;
+                            }
+                        }
+
+                        Text {
+                            max-width: 96px;
+                            text: item.path-hint;
+                            color: #8c92a4;
+                            font-size: 10px;
+                            overflow: elide;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    rec-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            project-menu.close();
+                            root.open-recent-project(idx);
+                            root.refocus();
+                        }
+                    }
+                }
+                if root.recent-projects.length > 0 : Rectangle {
+                    height: 22px;
+                    border-radius: 4px;
+                    background: clr-touch.has-hover ? #ef444428 : transparent;
+
+                    Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        height: 100%;
+                        text: "Очистить список";
+                        color: clr-touch.has-hover ? #fca5a5 : #9ca3af;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+
+                    clr-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.clear-recent-projects();
+                            root.refocus();
+                        }
+                    }
+                }
+                Rectangle { height: 1px; background: #ffffff18; }
+                DropdownItem {
+                    label: "Save";
+                    shortcut: "Ctrl+S";
+                    icon-path: MoshyIcons.save-project;
+                    triggered => { project-menu.close(); root.save-project(); root.refocus(); }
+                }
+                DropdownItem {
+                    label: "Save As...";
+                    icon-path: MoshyIcons.save-project;
+                    triggered => { project-menu.close(); root.save-project-as(); root.refocus(); }
+                }
+                Rectangle { height: 1px; background: #ffffff18; }
+                DropdownItem {
+                    label: "Import Video...";
+                    shortcut: "Ctrl+I";
+                    icon-path: MoshyIcons.import-video;
+                    triggered => { project-menu.close(); root.import-video(); root.refocus(); }
+                }
+                DropdownItem {
+                    label: "Paste Video";
+                    shortcut: "Ctrl+V";
+                    icon-path: MoshyIcons.paste-video;
+                    triggered => { project-menu.close(); root.paste-video(); root.refocus(); }
+                }
+                DropdownItem {
+                    label: "Export MP4...";
+                    shortcut: "Ctrl+Shift+S";
+                    icon-path: MoshyIcons.export-mp4;
+                    triggered => { project-menu.close(); root.export-mp4(); root.refocus(); }
+                }
+                Rectangle { height: 1px; background: #ffffff18; }
+                DropdownItem {
+                    label: "Undo";
+                    shortcut: "Ctrl+Z";
+                    icon-path: MoshyIcons.undo;
+                    triggered => { project-menu.close(); root.undo(); root.refocus(); }
+                }
+                DropdownItem {
+                    label: "Redo";
+                    shortcut: "Ctrl+Y";
+                    icon-path: MoshyIcons.redo;
+                    triggered => { project-menu.close(); root.redo(); root.refocus(); }
+                }
+                Rectangle { height: 1px; background: #ffffff18; }
+                DropdownItem {
+                    label: "Focus Timeline";
+                    shortcut: "2×Ctrl";
+                    icon-path: MoshyIcons.focus-timeline;
+                    triggered => { project-menu.close(); root.focus-timeline(); root.refocus(); }
+                }
+                DropdownItem {
+                    label: "Reset Zoom";
+                    icon-path: MoshyIcons.reset-zoom;
+                    triggered => { project-menu.close(); root.reset-zoom(); root.refocus(); }
+                }
+                Rectangle { height: 1px; background: #ffffff18; }
+                Rectangle {
+                    height: 22px;
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: root.app-version;
+                        color: #6b7280;
+                        font-size: 10px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

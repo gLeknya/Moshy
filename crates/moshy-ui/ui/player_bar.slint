@@ -1,0 +1,358 @@
+import { MoshyIcons, StrokeIcon, FillIcon } from "icons.slint";
+
+component IconButton inherits Rectangle {
+    in property <string> icon-path;
+    in property <bool> active: false;
+    in property <color> active-color: #3b82f6;
+    in property <string> tooltip: "";
+    callback clicked();
+
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    background: active ? active-color.with-alpha(0.28) : (touch.has-hover ? #FFFFFF14 : transparent);
+    border-width: active ? 1px : 0px;
+    border-color: active ? active-color.with-alpha(0.6) : transparent;
+
+    StrokeIcon {
+        width: 16px;
+        height: 16px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        stroke: active ? #FFFFFF : (touch.has-hover ? #FFFFFF : #E2E8F0);
+        commands: root.icon-path;
+    }
+
+    if root.tooltip != "" && touch.has-hover : Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: -self.height - 8px;
+        width: tt-txt.preferred-width + 14px;
+        height: 22px;
+        border-radius: 5px;
+        background: #1a1b22f0;
+        border-width: 1px;
+        border-color: #ffffff24;
+        tt-txt := Text {
+            text: root.tooltip;
+            color: #e5e7eb;
+            font-size: 10px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component QualityItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    callback triggered();
+
+    height: 26px;
+    border-radius: 4px;
+    background: selected ? #3b82f655 : (touch.has-hover ? #ffffff1a : transparent);
+
+    Text {
+        x: 10px;
+        width: parent.width - 20px;
+        height: 100%;
+        text: root.label;
+        color: selected ? #ffffff : #e5e7eb;
+        font-size: 11px;
+        font-weight: selected ? 700 : 500;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.triggered(); }
+    }
+}
+
+export component PlayerBar inherits Rectangle {
+    in property <bool> is-playing: false;
+    in property <bool> loop-enabled: true;
+    in property <bool> show-motion-vectors: false;
+    in property <string> timecode: "00:00:00:00";
+    in property <string> vop-badge: "--";
+    in property <bool> is-prerendering: false;
+    in property <float> spinner-angle: 0.0;
+    in property <string> preview-quality-label: "2x";
+    in property <int> preview-quality-index: 2;
+
+    callback toggle-play();
+    callback step-back();
+    callback step-forward();
+    callback step-seconds(int);
+    callback toggle-loop();
+    callback toggle-motion-vectors();
+    callback select-preview-quality(int);
+
+    width: 740px;
+    height: 50px;
+    border-radius: 12px;
+    background: #11141CC0;
+    backdrop-blur: 18px;
+    border-width: 1px;
+    border-color: #FFFFFF22;
+
+    TouchArea {}
+
+    // Left: Timecode & fixed-width FrameBadge
+    HorizontalLayout {
+        x: 14px;
+        y: 0px;
+        height: parent.height;
+        spacing: 8px;
+        alignment: start;
+
+        Text {
+            text: root.timecode;
+            color: #f8fafc;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 96px;
+            height: 24px;
+            border-radius: 5px;
+            background: root.vop-badge == "I-FRAME" ? #3b82f638 : (
+                        root.vop-badge == "DROPPED I" ? #ef444438 : (
+                        root.vop-badge == "HELD P" ? #f59e0b38 : (
+                        root.vop-badge == "MV BOOST" ? #8b5cf638 : (
+                        root.vop-badge == "MV TRANSFER" ? #10b98138 : (
+                        root.vop-badge == "BAKED I" ? #f59e0b38 : (
+                        root.vop-badge == "GLITCH" ? #ec489938 : #ffffff10))))));
+            border-width: 1px;
+            border-color: root.vop-badge == "I-FRAME" ? #3b82f688 : (
+                          root.vop-badge == "DROPPED I" ? #ef444488 : (
+                          root.vop-badge == "HELD P" ? #f59e0b88 : (
+                          root.vop-badge == "MV BOOST" ? #8b5cf688 : (
+                          root.vop-badge == "MV TRANSFER" ? #10b98188 : (
+                          root.vop-badge == "BAKED I" ? #f59e0b88 : (
+                          root.vop-badge == "GLITCH" ? #ec489988 : #ffffff1c))))));
+
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: root.vop-badge;
+                color: root.vop-badge == "I-FRAME" ? #93c5fd : (
+                       root.vop-badge == "DROPPED I" ? #fca5a5 : (
+                       root.vop-badge == "HELD P" ? #fcd34d : (
+                       root.vop-badge == "MV BOOST" ? #c4b5fd : (
+                       root.vop-badge == "MV TRANSFER" ? #6ee7b7 : (
+                       root.vop-badge == "BAKED I" ? #fcd34d : (
+                       root.vop-badge == "GLITCH" ? #f9a8d4 : #9ca3af))))));
+                font-size: 10px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Center: Transport controls strictly centered
+    HorizontalLayout {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        height: 30px;
+        spacing: 4px;
+        alignment: center;
+
+        IconButton {
+            y: 1px;
+            icon-path: MoshyIcons.seek-back-5s;
+            tooltip: "Назад на 5 сек (Shift+←)";
+            clicked => { root.step-seconds(-5); }
+        }
+
+        IconButton {
+            y: 1px;
+            icon-path: MoshyIcons.step-back;
+            clicked => { root.step-back(); }
+        }
+
+            // Play / Pause button with Prerender Spinner
+            Rectangle {
+                width: 34px;
+                height: 30px;
+                border-radius: 8px;
+                background: root.is-prerendering ? #374151 : (root.is-playing ? #ef4444 : #3b82f6);
+                opacity: root.is-prerendering ? 0.75 : 1.0;
+
+                if !root.is-prerendering : FillIcon {
+                    width: 15px;
+                    height: 15px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    fill: #ffffff;
+                    commands: root.is-playing
+                        ? MoshyIcons.pause
+                        : MoshyIcons.play;
+                }
+
+                if root.is-prerendering : StrokeIcon {
+                    width: 16px;
+                    height: 16px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    stroke: #93c5fd;
+                    stroke-width: 2.5px;
+                    commands: MoshyIcons.spinner;
+                    transform-rotation: root.spinner-angle * 1deg;
+                }
+
+                TouchArea {
+                    enabled: !root.is-prerendering;
+                    mouse-cursor: root.is-prerendering ? default : pointer;
+                    clicked => { root.toggle-play(); }
+                }
+            }
+
+            IconButton {
+                y: 1px;
+                icon-path: MoshyIcons.step-forward;
+                clicked => { root.step-forward(); }
+            }
+
+            IconButton {
+                y: 1px;
+                icon-path: MoshyIcons.seek-forward-5s;
+                tooltip: "Вперёд на 5 сек (Shift+→)";
+                clicked => { root.step-seconds(5); }
+            }
+
+            IconButton {
+                y: 1px;
+                active: root.loop-enabled;
+                icon-path: MoshyIcons.loop;
+                clicked => { root.toggle-loop(); }
+            }
+        }
+
+        // Right: Motion Vectors toggle & PreviewQuality dropdown (8x, 4x, 2x, Без потери)
+        HorizontalLayout {
+            x: parent.width - self.width - 12px;
+            y: (parent.height - self.height) / 2;
+            height: 28px;
+            spacing: 6px;
+            alignment: end;
+
+            Rectangle {
+                height: 28px;
+                width: mv-row.preferred-width + 14px;
+                border-radius: 6px;
+                background: root.show-motion-vectors ? #8b5cf638 : (mv-touch.has-hover ? #ffffff18 : #ffffff0e);
+                border-width: 1px;
+                border-color: root.show-motion-vectors ? #8b5cf6aa : #ffffff1a;
+
+                mv-row := HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    spacing: 4px;
+
+                    StrokeIcon {
+                        width: 14px;
+                        height: 14px;
+                        y: (parent.height - self.height) / 2;
+                        stroke: root.show-motion-vectors ? #c4b5fd : (mv-touch.has-hover ? #FFFFFF : #E2E8F0);
+                        commands: MoshyIcons.motion-vectors;
+                    }
+                    Text {
+                        text: "MV";
+                        color: root.show-motion-vectors ? #ede9fe : (mv-touch.has-hover ? #FFFFFF : #E2E8F0);
+                        font-size: 10px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+
+                mv-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-motion-vectors(); }
+                }
+            }
+
+            qual-btn := Rectangle {
+                height: 28px;
+                width: qual-row.preferred-width + 16px;
+                border-radius: 6px;
+                background: qual-touch.has-hover ? #ffffff1e : #ffffff10;
+                border-width: 1px;
+                border-color: #ffffff20;
+
+                qual-row := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 5px;
+
+                    Text {
+                        text: root.preview-quality-label;
+                        color: #e5e7eb;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    StrokeIcon {
+                        y: (parent.height - self.height) / 2;
+                        width: 14px;
+                        height: 14px;
+                        commands: MoshyIcons.chevron-down;
+                        stroke: qual-touch.has-hover ? #FFFFFF : #E2E8F0;
+                    }
+                }
+
+                qual-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { quality-popup.show(); }
+                }
+            }
+        }
+
+    quality-popup := PopupWindow {
+        x: parent.width - self.width - 12px;
+        y: -self.height - 8px;
+        width: 130px;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            background: #1a1b22f4;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #ffffff24;
+
+            VerticalLayout {
+                padding: 4px;
+                spacing: 2px;
+
+                QualityItem {
+                    label: "8x (Быстро)";
+                    selected: root.preview-quality-index == 0;
+                    triggered => { quality-popup.close(); root.select-preview-quality(0); }
+                }
+                QualityItem {
+                    label: "4x";
+                    selected: root.preview-quality-index == 1;
+                    triggered => { quality-popup.close(); root.select-preview-quality(1); }
+                }
+                QualityItem {
+                    label: "2x (По умолч.)";
+                    selected: root.preview-quality-index == 2;
+                    triggered => { quality-popup.close(); root.select-preview-quality(2); }
+                }
+                QualityItem {
+                    label: "Без потери";
+                    selected: root.preview-quality-index == 3;
+                    triggered => { quality-popup.close(); root.select-preview-quality(3); }
+                }
+            }
+        }
+    }
+}

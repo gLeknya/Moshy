@@ -1,0 +1,335 @@
+import { MoshyIcons, StrokeIcon } from "icons.slint";
+
+component StepButton inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+
+    width: 24px;
+    height: 22px;
+    border-radius: 4px;
+    background: touch.has-hover ? #ffffff24 : #ffffff12;
+
+    Text {
+        text: root.label;
+        color: #eef0f6;
+        font-size: 12px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component TogglePill inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked: false;
+    callback toggled();
+
+    height: 26px;
+    border-radius: 5px;
+    background: checked ? #3b82f638 : #ffffff0e;
+    border-width: 1px;
+    border-color: checked ? #3b82f6aa : #ffffff1c;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: space-between;
+
+        Text {
+            text: root.label;
+            color: #e5e7eb;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.checked ? "ON" : "OFF";
+            color: root.checked ? #93c5fd : #6b7280;
+            font-size: 10px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+}
+
+export component FxPopover inherits Rectangle {
+    in property <bool> open: false;
+    in property <length> pop-x: 200px;
+    in property <length> pop-y: 200px;
+    in property <length> container-w: 1360px;
+    in property <length> container-h: 820px;
+    in property <string> fx-title: "FX Inspector";
+    in property <string> fx-kind: "drop_i";
+    in property <bool> fx-enabled: true;
+    in property <float> param-a: 1.0;
+    in property <float> param-b: 32.0;
+    in property <bool> flag-a: false;
+    in property <bool> flag-b: true;
+    in property <string> donor-label: "Авто (другой слой)";
+    in property <int> fade-in-frames: 0;
+    in property <int> fade-out-frames: 0;
+
+    callback close();
+    callback toggle-enabled();
+    callback update-params(float, float, bool, bool);
+    callback update-fades(int, int);
+    callback cycle-donor-clip();
+
+    visible: root.open;
+    x: min(root.pop-x, max(12px, root.container-w - self.width - 12px));
+    y: min(root.pop-y, max(52px, root.container-h - self.height - 12px));
+    width: 268px;
+    height: body.preferred-height;
+    background: #181920f4;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: #3b82f666;
+
+    TouchArea {}
+
+    body := VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+
+        // Header
+        HorizontalLayout {
+            alignment: space-between;
+            HorizontalLayout {
+                spacing: 6px;
+                StrokeIcon {
+                    y: (parent.height - self.height) / 2;
+                    width: 14px;
+                    height: 14px;
+                    commands: root.fx-kind == "drop_i" ? MoshyIcons.fx-drop-i : (
+                              root.fx-kind == "hold_p" ? MoshyIcons.fx-hold-p : (
+                              root.fx-kind == "mv_boost" ? MoshyIcons.fx-mv-boost : (
+                              root.fx-kind == "motion_transfer" ? MoshyIcons.fx-motion-transfer : MoshyIcons.fx-byte-glitch)));
+                    stroke: root.fx-kind == "drop_i" ? #fca5a5 : (
+                            root.fx-kind == "hold_p" ? #fcd34d : (
+                            root.fx-kind == "mv_boost" ? #c4b5fd : (
+                            root.fx-kind == "motion_transfer" ? #10B981 : #f9a8d4)));
+                }
+                Text {
+                    text: root.fx-title;
+                    color: #f3f4f6;
+                    font-size: 12px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 5px;
+                background: close-t.has-hover ? #ffffff1e : transparent;
+                StrokeIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 14px;
+                    height: 14px;
+                    commands: MoshyIcons.close;
+                    stroke: close-t.has-hover ? #FFFFFF : #E2E8F0;
+                }
+                close-t := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.close(); }
+                }
+            }
+        }
+
+        TogglePill {
+            label: "Effect Enabled";
+            checked: root.fx-enabled;
+            toggled => { root.toggle-enabled(); }
+        }
+
+        if root.fx-kind == "drop_i" : VerticalLayout {
+            spacing: 6px;
+            TogglePill {
+                label: "Include Frame 0";
+                checked: root.flag-a;
+                toggled => { root.update-params(root.param-a, root.param-b, !root.flag-a, root.flag-b); }
+            }
+            TogglePill {
+                label: "Preserve Frame Count";
+                checked: root.flag-b;
+                toggled => { root.update-params(root.param-a, root.param-b, root.flag-a, !root.flag-b); }
+            }
+        }
+
+        if root.fx-kind == "hold_p" : VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Source Offset"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    StepButton { label: "-"; clicked => { root.update-params(max(0.0, root.param-a - 1.0), root.param-b, root.flag-a, root.flag-b); } }
+                    Text { text: round(root.param-a); color: #ffffff; font-size: 11px; width: 28px; horizontal-alignment: center; vertical-alignment: center; }
+                    StepButton { label: "+"; clicked => { root.update-params(root.param-a + 1.0, root.param-b, root.flag-a, root.flag-b); } }
+                }
+            }
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Repeat Count"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    StepButton { label: "-"; clicked => { root.update-params(root.param-a, max(1.0, root.param-b - 1.0), root.flag-a, root.flag-b); } }
+                    Text { text: round(root.param-b); color: #ffffff; font-size: 11px; width: 28px; horizontal-alignment: center; vertical-alignment: center; }
+                    StepButton { label: "+"; clicked => { root.update-params(root.param-a, root.param-b + 1.0, root.flag-a, root.flag-b); } }
+                }
+            }
+        }
+
+        if root.fx-kind == "mv_boost" : VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "MV Gain"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    StepButton { label: "-"; clicked => { root.update-params(max(0.1, root.param-a - 0.25), root.param-b, root.flag-a, root.flag-b); } }
+                    Text { text: round(root.param-a * 100.0) / 100.0; color: #ffffff; font-size: 11px; width: 34px; horizontal-alignment: center; vertical-alignment: center; }
+                    StepButton { label: "+"; clicked => { root.update-params(min(8.0, root.param-a + 0.25), root.param-b, root.flag-a, root.flag-b); } }
+                }
+            }
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Threshold"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    StepButton { label: "-"; clicked => { root.update-params(root.param-a, max(0.0, root.param-b - 8.0), root.flag-a, root.flag-b); } }
+                    Text { text: round(root.param-b); color: #ffffff; font-size: 11px; width: 34px; horizontal-alignment: center; vertical-alignment: center; }
+                    StepButton { label: "+"; clicked => { root.update-params(root.param-a, min(255.0, root.param-b + 8.0), root.flag-a, root.flag-b); } }
+                }
+            }
+        }
+
+        if root.fx-kind == "byte_glitch" : VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Intensity"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    StepButton { label: "-"; clicked => { root.update-params(max(0.01, root.param-a - 0.05), root.param-b, root.flag-a, root.flag-b); } }
+                    Text { text: round(root.param-a * 100.0) + "%"; color: #ffffff; font-size: 11px; width: 34px; horizontal-alignment: center; vertical-alignment: center; }
+                    StepButton { label: "+"; clicked => { root.update-params(min(1.0, root.param-a + 0.05), root.param-b, root.flag-a, root.flag-b); } }
+                }
+            }
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Seed"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        width: 24px;
+                        height: 22px;
+                        border-radius: 4px;
+                        background: seed-t.has-hover ? #ffffff24 : #ffffff12;
+                        StrokeIcon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: 14px;
+                            height: 14px;
+                            commands: MoshyIcons.random-seed;
+                            stroke: seed-t.has-hover ? #FFFFFF : #E2E8F0;
+                        }
+                        seed-t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.update-params(root.param-a, mod(round(root.param-b) * 1103 + 12345, 99999) + 1.0, root.flag-a, root.flag-b);
+                            }
+                        }
+                    }
+                    StepButton { label: "-"; clicked => { root.update-params(root.param-a, max(0.0, root.param-b - 1.0), root.flag-a, root.flag-b); } }
+                    Text { text: round(root.param-b); color: #ffffff; font-size: 11px; width: 34px; horizontal-alignment: center; vertical-alignment: center; }
+                    StepButton { label: "+"; clicked => { root.update-params(root.param-a, root.param-b + 1.0, root.flag-a, root.flag-b); } }
+                }
+            }
+            TogglePill {
+                label: "Preserve VOP Headers";
+                checked: root.flag-a;
+                toggled => { root.update-params(root.param-a, root.param-b, !root.flag-a, root.flag-b); }
+            }
+        }
+
+        if root.fx-kind == "motion_transfer" : VerticalLayout {
+            spacing: 8px;
+            Rectangle {
+                height: 28px;
+                border-radius: 5px;
+                background: donor-touch.has-hover ? #10b98133 : #ffffff0e;
+                border-width: 1px;
+                border-color: #10b98188;
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    alignment: space-between;
+                    Text {
+                        text: "Донор";
+                        color: #cbd5e1;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.donor-label;
+                        color: #6ee7b7;
+                        font-size: 11px;
+                        font-weight: 700;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+
+                donor-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.cycle-donor-clip(); }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Сила переноса"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    StepButton { label: "-"; clicked => { root.update-params(max(0.5, round((root.param-a - 0.1) * 10.0) / 10.0), root.param-b, root.flag-a, root.flag-b); } }
+                    Text { text: round(root.param-a * 10.0) / 10.0 + "x"; color: #6ee7b7; font-size: 11px; width: 34px; horizontal-alignment: center; vertical-alignment: center; }
+                    StepButton { label: "+"; clicked => { root.update-params(min(4.0, round((root.param-a + 0.1) * 10.0) / 10.0), root.param-b, root.flag-a, root.flag-b); } }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: #ffffff18; }
+        HorizontalLayout {
+            alignment: space-between;
+            Text { text: "Fade In (кадры)"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+            HorizontalLayout {
+                spacing: 6px;
+                StepButton { label: "-"; clicked => { root.update-fades(max(0, root.fade-in-frames - 1), root.fade-out-frames); } }
+                Text { text: root.fade-in-frames; color: #ffffff; font-size: 11px; width: 30px; horizontal-alignment: center; vertical-alignment: center; }
+                StepButton { label: "+"; clicked => { root.update-fades(root.fade-in-frames + 1, root.fade-out-frames); } }
+            }
+        }
+        HorizontalLayout {
+            alignment: space-between;
+            Text { text: "Fade Out (кадры)"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+            HorizontalLayout {
+                spacing: 6px;
+                StepButton { label: "-"; clicked => { root.update-fades(root.fade-in-frames, max(0, root.fade-out-frames - 1)); } }
+                Text { text: root.fade-out-frames; color: #ffffff; font-size: 11px; width: 30px; horizontal-alignment: center; vertical-alignment: center; }
+                StepButton { label: "+"; clicked => { root.update-fades(root.fade-in-frames, root.fade-out-frames + 1); } }
+            }
+        }
+    }
+}
