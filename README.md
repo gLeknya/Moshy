@@ -93,4 +93,4 @@ This compiles the release binary, stages `Moshy.exe` + `ffmpeg.exe` + `ffprobe.e
 
 ## License
 
-MIT
+GNU GPLv3
