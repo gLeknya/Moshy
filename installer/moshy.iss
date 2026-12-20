@@ -8,6 +8,8 @@ AppId={{8F4E9B2A-3C71-4D9E-A512-9B6C1D4E7F01}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
+DisableDirPage=no
+UsePreviousAppDir=yes
 DefaultDirName={localappdata}\Programs\Moshy
 DefaultGroupName={#AppName}
 PrivilegesRequired=lowest
@@ -27,9 +29,9 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Создать ярлык на Рабочем столе"; GroupDescription: "Дополнительно:"; Flags: unchecked
-Name: "startmenuicon"; Description: "Создать ярлык в меню Пуск"; GroupDescription: "Дополнительно:"
-Name: "associate_moshy"; Description: "Открывать файлы .moshy в Moshy"; GroupDescription: "Дополнительно:"
+Name: "desktopicon"; Description: "Создать ярлык на Рабочем столе"; GroupDescription: "Дополнительные значки:"; Flags: unchecked
+Name: "startmenuicon"; Description: "Создать ярлык в меню Пуск"; GroupDescription: "Дополнительные значки:"
+Name: "associate_moshy"; Description: "Открывать файлы .moshy в Moshy"; GroupDescription: "Ассоциации файлов:"
 
 [Files]
 Source: "..\dist\staging\Moshy.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -45,9 +47,8 @@ Name: "{app}\Cache"; Flags: uninsneveruninstall
 Type: files; Name: "{app}\Cache\prerender_*"
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\Moshy.exe"; Tasks: startmenuicon
-Name: "{group}\Удалить {#AppName}"; Filename: "{uninstallexe}"; Tasks: startmenuicon
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Moshy.exe"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\Moshy.exe"; Tasks: startmenuicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\.moshy"; ValueType: string; ValueName: ""; ValueData: "Moshy.Project"; Flags: uninsdeletevalue; Tasks: associate_moshy
