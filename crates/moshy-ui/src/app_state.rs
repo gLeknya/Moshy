@@ -15,8 +15,9 @@ use moshy_core::decoder::{
     generate_black_frame_packets, prerender_raw_yuv_cancellable, scale_yuv420p_to_ivop,
 };
 use moshy_core::media::{
-    extract_audio_wav, probe_media, proxy_dimensions, proxy_dimensions_for_quality,
-    transcode_retimed_to_avi, transcode_to_avi, PreviewQuality, TranscodeProfile,
+    extract_audio_wav, is_large_media_import, probe_media, proxy_dimensions,
+    proxy_dimensions_for_quality, transcode_retimed_to_avi, transcode_to_avi,
+    transcode_to_avi_with_progress, PreviewQuality, TranscodeProfile,
 };
 use moshy_core::mosh_vm::{
     compile_project_for_export, compile_project_with_black, BlackFramePackets, CompiledM4v,
@@ -25,8 +26,8 @@ use moshy_core::mosh_vm::{
 use moshy_core::mpeg4::{parse_avi_mpeg4, Mpeg4Stream};
 use moshy_core::perf::query_available_system_ram_mb;
 use moshy_core::process::{
-    detect_h264_encoder, ensure_app_dirs, ensure_app_dirs_at, resolve_ffmpeg_bin, AppDirs,
-    HardwareEncoder,
+    detect_h264_encoder, ensure_app_dirs, ensure_app_dirs_at, resolve_ffmpeg_bin,
+    resolve_ffprobe_bin, set_ffmpeg_override, set_ffprobe_override, AppDirs, HardwareEncoder,
 };
 use moshy_core::project::{
     BakedIFrame, MoshEffectClip, MoshEffectKind, MoshyProject, TargetFormat, UndoStack, VideoClip,
@@ -38,15 +39,26 @@ use crate::canvas::Camera2D;
 use crate::clipboard_win::read_clipboard_video_files;
 use crate::playback::{format_timecode, PlaybackController};
 use crate::recent_projects::RecentProjectsStore;
+use crate::settings::{
+    calculate_dir_size_bytes, clear_dir_contents, format_size_mb, AppSettings, ExportDirMode,
+    PreferredEncoder, StartupBehavior, UiLanguage,
+};
 use crate::timeline_items::{
     clamp_move_non_overlapping, clamp_trim_left_non_overlapping,
-    clamp_trim_right_non_overlapping, hit_test_blocks, other_fx_intervals_on_layer,
-    project_all_blocks, snap_frame, HitPart, ProjectedBlock, TimelineBlockKind, LAYER_HEIGHT,
+    clamp_trim_right_non_overlapping, collect_snap_targets, compute_layer_rows, hit_test_blocks,
+    other_fx_intervals_on_layer, other_video_intervals_on_layer, project_all_blocks,
+    resolve_unlocked_target_layer, snap_frame, target_layer_for_screen_y, HitPart, ProjectedBlock,
+    TimelineBlockKind, LAYER_HEIGHT,
 };
-use crate::{GridLineItem, MainWindow, RecentProjectItem, TimelineBlockItem};
+use crate::updater::{
+    check_github_update, open_folder_in_explorer, open_url_in_browser, UpdateCheckResult,
+    GITHUB_REPO_URL,
+};
+use crate::{GridLineItem, LayerRowItem, MainWindow, RecentProjectItem, TimelineBlockItem};
 
 const TOPBAR_HEIGHT: f32 = 0.0;
 const TRIM_EDGE_PX: f32 = 6.0;
+#[allow(dead_code)]
 pub const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Clone)]
@@ -57,7 +69,26 @@ pub enum BackgroundJobEvent {
         yuv_path: Option<PathBuf>,
         message: String,
     },
+    ImportProgress {
+        progress: f32,
+        label: String,
+        is_large_file: bool,
+    },
+    ImportClipReady {
+        clip: Box<VideoClip>,
+        stream: Mpeg4Stream,
+        drop_frame: Option<u64>,
+        drop_layer: Option<i32>,
+    },
+    ImportDone {
+        imported_count: usize,
+        error: Option<String>,
+    },
     ExportDone { message: String },
+    UpdateCheckDone {
+        result: UpdateCheckResult,
+        silent: bool,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -66,11 +97,16 @@ pub struct ActiveDrag {
     pub kind: TimelineBlockKind,
     pub part: HitPart,
     pub start_screen_x: f32,
+    pub start_screen_y: f32,
     pub orig_start: u64,
     pub orig_duration: u64,
     pub orig_source_in: u64,
     pub orig_fade_in: u64,
     pub orig_fade_out: u64,
+    pub orig_layer: i32,
+    pub orig_world_y: f32,
+    pub preview_layer: Option<i32>,
+    pub preview_world_y: Option<f32>,
     pub undo_pushed: bool,
 }
 
@@ -96,6 +132,7 @@ pub struct AppState {
 
     pub context_target: Option<(u64, TimelineBlockKind)>,
     pub context_world_frame: u64,
+    pub context_layer: i32,
     pub fx_popover_id: Option<u64>,
     pub clip_popover_id: Option<u64>,
 
@@ -104,6 +141,7 @@ pub struct AppState {
     pub prerender_status: String,
     pub prerender_dirty_at: Option<Instant>,
     pub prerender_cancel: Arc<AtomicBool>,
+    pub detected_encoder: HardwareEncoder,
     pub encoder: HardwareEncoder,
     pub exporting: bool,
     pub job_tx: mpsc::Sender<BackgroundJobEvent>,
@@ -116,10 +154,22 @@ pub struct AppState {
     pub hover_trim_edge: bool,
     pub low_ram_warning: String,
     pub export_status: String,
+    pub media_loading: bool,
+    pub media_load_progress: f32,
+    pub media_load_label: String,
+    pub media_load_large_warning: bool,
     pub topbar_notice: String,
     pub topbar_notice_until: Option<Instant>,
     pub app_dirs: AppDirs,
     pub recent_projects: RecentProjectsStore,
+    pub settings: AppSettings,
+    pub settings_open: bool,
+    pub disk_cache_size_label: String,
+    pub update_checking: bool,
+    pub update_status: String,
+    pub update_available: bool,
+    pub update_latest_version: String,
+    pub update_release_url: Option<String>,
     pub last_modified_at: Instant,
 
     pub ctrl_tap_count: u8,
@@ -134,9 +184,16 @@ impl AppState {
         let app_dirs = ensure_app_dirs().unwrap_or_else(|_| {
             ensure_app_dirs_at(std::env::temp_dir().join("Moshy")).expect("temp app dirs")
         });
-        let (worker, worker_rx) = MoshWorker::spawn(8);
+        let settings = AppSettings::load();
+        set_ffmpeg_override(settings.ffmpeg_path.clone());
+        set_ffprobe_override(settings.ffprobe_path.clone());
+        let (worker, worker_rx) =
+            MoshWorker::spawn_with_cache_limit(8, settings.ram_cache_limit_bytes());
         let (job_tx, job_rx) = mpsc::channel();
-        let encoder = detect_h264_encoder(&resolve_ffmpeg_bin());
+        let detected_encoder = detect_h264_encoder(&resolve_ffmpeg_bin());
+        let encoder = settings.preferred_encoder.resolve(detected_encoder);
+        let default_preview_quality = settings.default_preview_quality;
+        let disk_cache_size_label = format_size_mb(calculate_dir_size_bytes(&app_dirs.cache_dir));
         let project = MoshyProject::new("Untitled", None);
         Self {
             project,
@@ -158,6 +215,7 @@ impl AppState {
             scrubbing_drag: false,
             context_target: None,
             context_world_frame: 0,
+            context_layer: 1,
             fx_popover_id: None,
             clip_popover_id: None,
             playback: PlaybackController::default(),
@@ -165,21 +223,34 @@ impl AppState {
             prerender_status: "idle".to_string(),
             prerender_dirty_at: None,
             prerender_cancel: Arc::new(AtomicBool::new(false)),
+            detected_encoder,
             encoder,
             exporting: false,
             job_tx,
             job_rx,
-            preview_quality: PreviewQuality::Div2,
+            preview_quality: default_preview_quality,
             proxy_cache: HashMap::new(),
             black_packets_cache: HashMap::new(),
             snap_line_x: None,
             hover_trim_edge: false,
             low_ram_warning: String::new(),
             export_status: String::new(),
+            media_loading: false,
+            media_load_progress: 0.0,
+            media_load_label: String::new(),
+            media_load_large_warning: false,
             topbar_notice: String::new(),
             topbar_notice_until: None,
             app_dirs,
             recent_projects: RecentProjectsStore::load(),
+            settings,
+            settings_open: false,
+            disk_cache_size_label,
+            update_checking: false,
+            update_status: String::new(),
+            update_available: false,
+            update_latest_version: String::new(),
+            update_release_url: None,
             last_modified_at: Instant::now(),
             ctrl_tap_count: 0,
             ctrl_last_release: None,
@@ -230,9 +301,17 @@ impl AppState {
             .unwrap_or("--")
     }
 
+    pub fn is_ru(&self) -> bool {
+        self.settings.language.is_ru()
+    }
+
     pub fn format_badge(&self) -> String {
         let Some(tf) = self.project.target_format else {
-            return "Auto Format".to_string();
+            return if self.is_ru() {
+                "Нет формата".to_string()
+            } else {
+                "No format".to_string()
+            };
         };
         let fps = tf.fps();
         if (fps - fps.round()).abs() < 0.01 {
@@ -248,15 +327,265 @@ impl AppState {
         self.sync_fx_popover_to_ui(ui);
         self.sync_clip_popover_to_ui(ui);
         self.sync_player_to_ui(ui);
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn sync_settings_to_ui(&self, ui: &MainWindow) {
+        ui.set_is_ru(self.is_ru());
+        ui.set_show_frame_badge(self.settings.show_frame_badge);
+        ui.set_settings_open(self.settings_open);
+        ui.set_settings_language_index(self.settings.language.to_index());
+        let proj_dir = self
+            .settings
+            .effective_projects_dir(&self.app_dirs.projects_dir)
+            .to_string_lossy()
+            .into_owned();
+        ui.set_settings_projects_dir(SharedString::from(proj_dir));
+        ui.set_settings_autosave_enabled(self.settings.autosave_enabled);
+        ui.set_settings_autosave_interval_secs(self.settings.autosave_interval_secs as i32);
+        ui.set_settings_startup_behavior_index(self.settings.startup_behavior.to_index());
+        ui.set_settings_default_preview_quality_index(
+            self.settings.default_preview_quality.to_index() as i32,
+        );
+        ui.set_settings_ram_cache_index(self.settings.ram_cache_index());
+        ui.set_settings_disk_cache_size_label(SharedString::from(&self.disk_cache_size_label));
+
+        let auto_tag = if self.is_ru() { " (авто)" } else { " (auto)" };
+        let ffmpeg_disp = match &self.settings.ffmpeg_path {
+            Some(p) => p.to_string_lossy().into_owned(),
+            None => format!("{}{auto_tag}", resolve_ffmpeg_bin()),
+        };
+        let ffprobe_disp = match &self.settings.ffprobe_path {
+            Some(p) => p.to_string_lossy().into_owned(),
+            None => format!("{}{auto_tag}", resolve_ffprobe_bin()),
+        };
+        ui.set_settings_ffmpeg_path_display(SharedString::from(ffmpeg_disp));
+        ui.set_settings_ffprobe_path_display(SharedString::from(ffprobe_disp));
+        ui.set_settings_preferred_encoder_index(self.settings.preferred_encoder.to_index());
+        ui.set_settings_export_dir_mode_index(self.settings.default_export_dir_mode.to_index());
+        let custom_dir_disp = self
+            .settings
+            .default_export_dir_mode
+            .custom_path()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| {
+                if self.is_ru() {
+                    "Не выбрана".to_string()
+                } else {
+                    "Not selected".to_string()
+                }
+            });
+        ui.set_settings_export_custom_dir_display(SharedString::from(custom_dir_disp));
+        ui.set_settings_update_checking(self.update_checking);
+        ui.set_settings_update_status(SharedString::from(&self.update_status));
+        ui.set_settings_update_available(self.update_available);
+        ui.set_settings_update_latest_version(SharedString::from(&self.update_latest_version));
+    }
+
+    pub fn open_settings(&mut self, ui: &MainWindow) {
+        self.disk_cache_size_label =
+            format_size_mb(calculate_dir_size_bytes(&self.app_dirs.cache_dir));
+        self.settings_open = true;
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn close_settings(&mut self, ui: &MainWindow) {
+        self.settings_open = false;
+        self.sync_settings_to_ui(ui);
+    }
+
+    fn save_settings_quietly(&self) {
+        let _ = self.settings.save();
+    }
+
+    pub fn settings_set_language(&mut self, idx: i32, ui: &MainWindow) {
+        self.settings.language = UiLanguage::from_index(idx);
+        self.save_settings_quietly();
+        self.sync_all_to_ui(ui);
+    }
+
+    pub fn settings_set_projects_dir(&mut self, dir: PathBuf, ui: &MainWindow) {
+        let _ = std::fs::create_dir_all(&dir);
+        self.settings.projects_dir = Some(dir);
+        self.save_settings_quietly();
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn settings_open_projects_dir(&self) {
+        let dir = self
+            .settings
+            .effective_projects_dir(&self.app_dirs.projects_dir);
+        open_folder_in_explorer(&dir);
+    }
+
+    pub fn settings_toggle_autosave(&mut self, ui: &MainWindow) {
+        self.settings.autosave_enabled = !self.settings.autosave_enabled;
+        self.last_modified_at = Instant::now();
+        self.save_settings_quietly();
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn settings_set_autosave_interval(&mut self, secs: i32, ui: &MainWindow) {
+        self.settings.autosave_interval_secs = secs.max(15) as u32;
+        self.settings.normalize();
+        self.save_settings_quietly();
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn settings_set_startup_behavior(&mut self, idx: i32, ui: &MainWindow) {
+        self.settings.startup_behavior = StartupBehavior::from_index(idx);
+        self.save_settings_quietly();
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn settings_set_default_preview_quality(&mut self, idx: i32, ui: &MainWindow) {
+        let q = PreviewQuality::from_index(idx.max(0) as usize);
+        self.settings.default_preview_quality = q;
+        self.save_settings_quietly();
+        if self.project.clips.is_empty() {
+            self.preview_quality = q;
+            self.sync_player_to_ui(ui);
+        } else {
+            self.select_preview_quality(idx, ui);
+        }
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn settings_set_ram_cache_index(&mut self, idx: i32, ui: &MainWindow) {
+        self.settings.set_ram_cache_index(idx);
+        let _ = self
+            .worker
+            .set_cache_limit(self.settings.ram_cache_limit_bytes());
+        self.save_settings_quietly();
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn settings_clear_disk_cache(&mut self, ui: &MainWindow) {
+        let freed = clear_dir_contents(&self.app_dirs.cache_dir).unwrap_or(0);
+        self.disk_cache_size_label =
+            format_size_mb(calculate_dir_size_bytes(&self.app_dirs.cache_dir));
+        let msg = if self.is_ru() {
+            format!("Кэш очищен: {}", format_size_mb(freed))
+        } else {
+            format!("Cache cleared: {}", format_size_mb(freed))
+        };
+        self.show_notice(msg, ui);
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn settings_toggle_show_frame_badge(&mut self, ui: &MainWindow) {
+        self.settings.show_frame_badge = !self.settings.show_frame_badge;
+        self.save_settings_quietly();
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn settings_set_ffmpeg_path(&mut self, path: Option<PathBuf>, ui: &MainWindow) {
+        self.settings.ffmpeg_path = path.clone();
+        set_ffmpeg_override(path);
+        self.detected_encoder = detect_h264_encoder(&resolve_ffmpeg_bin());
+        self.encoder = self.settings.preferred_encoder.resolve(self.detected_encoder);
+        self.save_settings_quietly();
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn settings_set_ffprobe_path(&mut self, path: Option<PathBuf>, ui: &MainWindow) {
+        self.settings.ffprobe_path = path.clone();
+        set_ffprobe_override(path);
+        self.save_settings_quietly();
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn settings_set_preferred_encoder(&mut self, idx: i32, ui: &MainWindow) {
+        self.settings.preferred_encoder = PreferredEncoder::from_index(idx);
+        self.encoder = self.settings.preferred_encoder.resolve(self.detected_encoder);
+        self.save_settings_quietly();
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn settings_set_export_dir_mode(&mut self, idx: i32, ui: &MainWindow) {
+        self.settings.default_export_dir_mode = match idx {
+            1 => ExportDirMode::ProjectFolder,
+            2 => {
+                let existing = self
+                    .settings
+                    .default_export_dir_mode
+                    .custom_path()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| self.app_dirs.projects_dir.clone());
+                ExportDirMode::Custom { path: existing }
+            }
+            _ => ExportDirMode::LastUsed,
+        };
+        self.save_settings_quietly();
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn settings_set_export_custom_dir(&mut self, dir: PathBuf, ui: &MainWindow) {
+        self.settings.default_export_dir_mode = ExportDirMode::Custom { path: dir };
+        self.save_settings_quietly();
+        self.sync_settings_to_ui(ui);
+    }
+
+    pub fn settings_open_github(&self) {
+        open_url_in_browser(GITHUB_REPO_URL);
+    }
+
+    pub fn start_silent_update_check(&self) {
+        let tx = self.job_tx.clone();
+        let cur_ver = env!("CARGO_PKG_VERSION").to_string();
+        thread::spawn(move || {
+            let result = check_github_update(&cur_ver);
+            let _ = tx.send(BackgroundJobEvent::UpdateCheckDone {
+                result,
+                silent: true,
+            });
+        });
+    }
+
+    pub fn settings_check_updates(&mut self, ui: &MainWindow) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        self.update_available = false;
+        self.update_latest_version.clear();
+        self.update_status = if self.is_ru() {
+            "Проверка релизов GitHub...".to_string()
+        } else {
+            "Checking GitHub releases...".to_string()
+        };
+        self.sync_settings_to_ui(ui);
+        let tx = self.job_tx.clone();
+        let cur_ver = env!("CARGO_PKG_VERSION").to_string();
+        thread::spawn(move || {
+            let result = check_github_update(&cur_ver);
+            let _ = tx.send(BackgroundJobEvent::UpdateCheckDone {
+                result,
+                silent: false,
+            });
+        });
+    }
+
+    pub fn settings_open_update_release(&self) {
+        let url = self
+            .update_release_url
+            .as_deref()
+            .unwrap_or(GITHUB_REPO_URL);
+        open_url_in_browser(url);
     }
 
     pub fn sync_project_to_ui(&self, ui: &MainWindow) {
+        ui.set_is_ru(self.is_ru());
         ui.set_project_name(SharedString::from(&self.project.name));
         ui.set_project_dirty(self.dirty);
         ui.set_format_badge(SharedString::from(self.format_badge()));
         ui.set_exporting(self.exporting);
         ui.set_low_ram_warning(SharedString::from(&self.low_ram_warning));
         ui.set_export_status(SharedString::from(&self.export_status));
+        ui.set_media_loading(self.media_loading);
+        ui.set_media_load_progress(self.media_load_progress);
+        ui.set_media_load_label(SharedString::from(&self.media_load_label));
+        ui.set_media_load_large_warning(self.media_load_large_warning);
         ui.set_topbar_notice(SharedString::from(&self.topbar_notice));
         let recent_items: Vec<RecentProjectItem> = self
             .recent_projects
@@ -290,10 +619,16 @@ impl AppState {
         ui.set_is_playing(self.playback.is_playing);
         ui.set_loop_enabled(self.playback.loop_enabled);
         ui.set_show_motion_vectors(self.show_motion_vectors);
+        ui.set_show_frame_badge(self.settings.show_frame_badge);
         ui.set_timecode(SharedString::from(format_timecode(self.playhead_frame, fps)));
         ui.set_vop_badge(SharedString::from(self.current_vop_badge()));
         ui.set_is_prerendering(self.prerender_status == "rendering");
-        ui.set_preview_quality_label(SharedString::from(self.preview_quality.label()));
+        let q_label = if self.preview_quality == PreviewQuality::Lossless && !self.is_ru() {
+            "Lossless"
+        } else {
+            self.preview_quality.label()
+        };
+        ui.set_preview_quality_label(SharedString::from(q_label));
         ui.set_preview_quality_index(self.preview_quality.to_index() as i32);
     }
 
@@ -324,15 +659,55 @@ impl AppState {
         ui.set_grid_v_lines(ModelRc::from(Rc::new(VecModel::from(v_items))));
         ui.set_grid_h_lines(ModelRc::from(Rc::new(VecModel::from(h_items))));
 
-        let (videos, effects) =
+        let drag_preview = self.active_drag.as_ref().and_then(|d| {
+            let dl = d.preview_layer?;
+            let wy = d.preview_world_y?;
+            let (_, sy) = self.camera.world_to_screen(0.0, wy);
+            Some((dl, sy))
+        });
+        let selected_layer = self.selected_item.and_then(|(id, kind)| match kind {
+            TimelineBlockKind::Video => self.project.clips.iter().find(|c| c.id == id).map(|c| c.layer),
+            TimelineBlockKind::Effect => self.project.effects.iter().find(|e| e.id == id).map(|e| e.layer),
+        });
+        let rows = compute_layer_rows(&self.project, &self.camera, drag_preview, selected_layer);
+        let slint_rows: Vec<LayerRowItem> = rows
+            .into_iter()
+            .map(|r| LayerRowItem {
+                layer: r.layer,
+                y: r.y,
+                height: r.height,
+                label: SharedString::from(r.label),
+                is_occupied: r.is_occupied,
+                is_drag_target: r.is_drag_target,
+                has_media: r.has_media,
+                is_selected: r.is_selected,
+                locked: r.locked,
+                hidden: r.hidden,
+                muted: r.muted,
+            })
+            .collect();
+        ui.set_layer_rows(ModelRc::from(Rc::new(VecModel::from(slint_rows))));
+
+        let (mut videos, mut effects) =
             project_all_blocks(&self.project, &self.camera, self.selected_item);
+        if let Some(ref drag) = self.active_drag {
+            if let Some(wy) = drag.preview_world_y {
+                let (_, drag_sy) = self.camera.world_to_screen(0.0, wy);
+                let target_list = match drag.kind {
+                    TimelineBlockKind::Video => &mut videos,
+                    TimelineBlockKind::Effect => &mut effects,
+                };
+                if let Some(b) = target_list.iter_mut().find(|b| b.id == drag.id) {
+                    b.y = drag_sy;
+                }
+            }
+        }
         ui.set_video_blocks(Self::to_slint_blocks(videos));
         ui.set_fx_blocks(Self::to_slint_blocks(effects));
 
-        let (ph_x, origin_y) = self.camera.world_to_screen(self.playhead_frame as f32, 0.0);
+        let (ph_x, _) = self.camera.world_to_screen(self.playhead_frame as f32, 0.0);
         ui.set_playhead_x(ph_x);
         ui.set_playhead_frame(self.playhead_frame as i32);
-        ui.set_origin_y(origin_y);
 
         let markers: Vec<f32> = self
             .compiled_m4v
@@ -367,6 +742,70 @@ impl AppState {
         ui.set_hover_trim_edge(self.hover_trim_edge);
     }
 
+    fn show_notice(&mut self, msg: impl Into<String>, ui: &MainWindow) {
+        let msg = msg.into();
+        self.status_text = msg.clone();
+        self.topbar_notice = msg;
+        self.topbar_notice_until = Some(Instant::now() + Duration::from_secs(2));
+        self.sync_project_to_ui(ui);
+    }
+
+    fn selected_item_layer(&self, id: u64, kind: TimelineBlockKind) -> Option<i32> {
+        match kind {
+            TimelineBlockKind::Video => self.project.clips.iter().find(|c| c.id == id).map(|c| c.layer),
+            TimelineBlockKind::Effect => self.project.effects.iter().find(|e| e.id == id).map(|e| e.layer),
+        }
+    }
+
+    pub fn toggle_layer_locked(&mut self, layer: i32, ui: &MainWindow) {
+        self.undo_stack.push(self.project.clone());
+        let entry = self.project.layers.entry(layer).or_default();
+        entry.locked = !entry.locked;
+        let locked = entry.locked;
+        self.mark_dirty();
+        self.status_text = if locked {
+            format!("L{layer}: locked")
+        } else {
+            format!("L{layer}: unlocked")
+        };
+        self.sync_project_to_ui(ui);
+        self.sync_canvas_to_ui(ui);
+    }
+
+    pub fn toggle_layer_hidden(&mut self, layer: i32, ui: &MainWindow) {
+        self.undo_stack.push(self.project.clone());
+        let entry = self.project.layers.entry(layer).or_default();
+        entry.hidden = !entry.hidden;
+        let hidden = entry.hidden;
+        self.mark_dirty();
+        self.status_text = if hidden {
+            format!("L{layer}: hidden")
+        } else {
+            format!("L{layer}: visible")
+        };
+        self.rebuild_and_load_m4v();
+        self.sync_all_to_ui(ui);
+    }
+
+    pub fn toggle_layer_muted(&mut self, layer: i32, ui: &MainWindow) {
+        if !self.project.layer_has_media(layer) {
+            return;
+        }
+        self.undo_stack.push(self.project.clone());
+        let entry = self.project.layers.entry(layer).or_default();
+        entry.muted = !entry.muted;
+        let muted = entry.muted;
+        self.mark_dirty();
+        self.status_text = if muted {
+            format!("L{layer}: muted")
+        } else {
+            format!("L{layer}: unmuted")
+        };
+        self.audio_engine.sync_project(&self.project);
+        self.sync_project_to_ui(ui);
+        self.sync_canvas_to_ui(ui);
+    }
+
     fn to_slint_blocks(blocks: Vec<ProjectedBlock>) -> ModelRc<TimelineBlockItem> {
         let items: Vec<TimelineBlockItem> = blocks
             .into_iter()
@@ -379,6 +818,7 @@ impl AppState {
                 label: SharedString::from(b.label),
                 sublabel: SharedString::from(b.sublabel),
                 enabled: b.enabled,
+                locked: b.locked,
                 selected: b.selected,
                 effect_type: SharedString::from(b.effect_type),
                 fade_in_px: b.fade_in_px,
@@ -443,11 +883,6 @@ impl AppState {
         self.sync_canvas_to_ui(ui);
     }
 
-    pub fn reset_zoom(&mut self, ui: &MainWindow) {
-        self.camera = Camera2D::default();
-        self.sync_canvas_to_ui(ui);
-    }
-
     pub fn scrub_to_frame(&mut self, frame: u64, ui: &MainWindow) {
         self.playhead_frame = frame;
         if !self.playback.is_playing {
@@ -478,6 +913,14 @@ impl AppState {
         ui.set_ctx_open(false);
         if let Some((id, kind, part)) = self.hit_test_at(sx, sy) {
             self.selected_item = Some((id, kind));
+            let block_layer = self.selected_item_layer(id, kind).unwrap_or(0);
+            if self.project.is_layer_locked(block_layer) {
+                self.active_drag = None;
+                self.scrubbing_drag = false;
+                self.show_notice(format!("Слой L{block_layer} заблокирован"), ui);
+                self.sync_canvas_to_ui(ui);
+                return;
+            }
             let (orig_start, orig_duration, orig_source_in, orig_fade_in, orig_fade_out) =
                 match kind {
                     TimelineBlockKind::Video => self
@@ -503,16 +946,22 @@ impl AppState {
                         })
                         .unwrap_or((0, 1, 0, 0, 0)),
                 };
+            let orig_world_y = (block_layer as f32) * LAYER_HEIGHT;
             self.active_drag = Some(ActiveDrag {
                 id,
                 kind,
                 part,
                 start_screen_x: sx,
+                start_screen_y: sy,
                 orig_start,
                 orig_duration,
                 orig_source_in,
                 orig_fade_in,
                 orig_fade_out,
+                orig_layer: block_layer,
+                orig_world_y,
+                preview_layer: matches!(part, HitPart::Body).then_some(block_layer),
+                preview_world_y: matches!(part, HitPart::Body).then_some(orig_world_y),
                 undo_pushed: false,
             });
             self.scrubbing_drag = false;
@@ -543,54 +992,86 @@ impl AppState {
         }
     }
 
-    pub fn canvas_pointer_move(&mut self, sx: f32, _sy: f32, ui: &MainWindow) {
+    pub fn canvas_pointer_move(&mut self, sx: f32, sy: f32, ui: &MainWindow) {
         if self.scrubbing_drag {
             self.scrub_to_screen_x(sx, ui);
             return;
         }
-        let Some(ref mut drag) = self.active_drag else {
+        let Some((id, kind, part, start_screen_x, start_screen_y, orig_start, orig_dur, orig_in, orig_fade_in, orig_fade_out, orig_layer, orig_world_y, undo_pushed)) =
+            self.active_drag.as_ref().map(|d| {
+                (
+                    d.id,
+                    d.kind,
+                    d.part,
+                    d.start_screen_x,
+                    d.start_screen_y,
+                    d.orig_start,
+                    d.orig_duration,
+                    d.orig_source_in,
+                    d.orig_fade_in,
+                    d.orig_fade_out,
+                    d.orig_layer,
+                    d.orig_world_y,
+                    d.undo_pushed,
+                )
+            })
+        else {
             return;
         };
-        let delta_frames = ((sx - drag.start_screen_x) / self.camera.zoom_x.max(0.01)).round() as i64;
-        if delta_frames == 0 && !drag.undo_pushed {
+
+        let delta_frames = ((sx - start_screen_x) / self.camera.zoom_x.max(0.01)).round() as i64;
+        let desired_world_y = if matches!(part, HitPart::Body) {
+            orig_world_y + (sy - start_screen_y) / self.camera.zoom_y.max(0.01)
+        } else {
+            orig_world_y
+        };
+        let desired_layer = if matches!(part, HitPart::Body) {
+            (desired_world_y / LAYER_HEIGHT).round() as i32
+        } else {
+            orig_layer
+        };
+        let (target_layer, preview_world_y) = if matches!(part, HitPart::Body) {
+            if self.project.is_layer_locked(desired_layer) {
+                let resolved = resolve_unlocked_target_layer(&self.project, desired_layer, orig_layer);
+                (resolved, (resolved as f32) * LAYER_HEIGHT)
+            } else {
+                (desired_layer, desired_world_y)
+            }
+        } else {
+            (orig_layer, orig_world_y)
+        };
+
+        if delta_frames == 0
+            && (preview_world_y - orig_world_y).abs() < 0.5
+            && target_layer == orig_layer
+            && !undo_pushed
+        {
             return;
         }
-        if !drag.undo_pushed {
+        if !undo_pushed {
             self.undo_stack.push(self.project.clone());
-            drag.undo_pushed = true;
+            if let Some(ref mut drag) = self.active_drag {
+                drag.undo_pushed = true;
+            }
+        }
+        if let Some(ref mut drag) = self.active_drag {
+            drag.preview_layer = matches!(part, HitPart::Body).then_some(target_layer);
+            drag.preview_world_y = matches!(part, HitPart::Body).then_some(preview_world_y);
         }
 
-        let id = drag.id;
-        let kind = drag.kind;
-        let part = drag.part;
-        let orig_start = drag.orig_start;
-        let orig_dur = drag.orig_duration;
-        let orig_in = drag.orig_source_in;
-        let orig_fade_in = drag.orig_fade_in;
-        let orig_fade_out = drag.orig_fade_out;
         let zoom_x = self.camera.zoom_x.max(0.01);
-        let playhead = self.playhead_frame;
+        let targets = collect_snap_targets(&self.project, id, kind);
 
         let mut snapped_world: Option<u64> = None;
 
         match kind {
             TimelineBlockKind::Video => {
-                let others: Vec<(u64, u64)> = self
-                    .project
-                    .clips
-                    .iter()
-                    .filter(|c| c.id != id)
-                    .map(|c| (c.timeline_start_frame, c.timeline_start_frame + c.duration_frames))
-                    .collect();
-                let mut targets = vec![playhead];
-                for &(os, oe) in &others {
-                    targets.push(os);
-                    targets.push(oe);
-                }
+                let others = other_video_intervals_on_layer(&self.project.clips, id, target_layer);
 
                 if let Some(clip) = self.project.clips.iter_mut().find(|c| c.id == id) {
                     match part {
                         HitPart::Body | HitPart::FadeIn | HitPart::FadeOut => {
+                            clip.layer = target_layer;
                             let raw_start = (orig_start as i64 + delta_frames).max(0) as u64;
                             let (s1, snap1) = snap_frame(raw_start, &targets, zoom_x);
                             let s = if let Some(w) = snap1 {
@@ -636,27 +1117,7 @@ impl AppState {
                 }
             }
             TimelineBlockKind::Effect => {
-                let target_layer = self
-                    .project
-                    .effects
-                    .iter()
-                    .find(|e| e.id == id)
-                    .map(|e| {
-                        if matches!(part, HitPart::Body) {
-                            let (_, wy) = self.camera.screen_to_world(sx, _sy - TOPBAR_HEIGHT);
-                            ((wy / LAYER_HEIGHT).floor() as i32).max(1)
-                        } else {
-                            e.layer.max(1)
-                        }
-                    })
-                    .unwrap_or(1);
-
                 let others = other_fx_intervals_on_layer(&self.project.effects, id, target_layer);
-                let mut targets = vec![playhead];
-                for &(os, oe) in &others {
-                    targets.push(os);
-                    targets.push(oe);
-                }
 
                 if let Some(fx) = self.project.effects.iter_mut().find(|e| e.id == id) {
                     fx.layer = target_layer;
@@ -745,6 +1206,7 @@ impl AppState {
     pub fn open_context_menu(&mut self, sx: f32, sy: f32, ui: &MainWindow) {
         let (wx, _) = self.camera.screen_to_world(sx, sy);
         self.context_world_frame = wx.round().max(0.0) as u64;
+        self.context_layer = target_layer_for_screen_y(sy - TOPBAR_HEIGHT, &self.camera);
 
         if let Some((id, kind, _)) = self.hit_test_at(sx, sy) {
             self.selected_item = Some((id, kind));
@@ -764,6 +1226,10 @@ impl AppState {
     }
 
     pub fn add_fx_at_context(&mut self, kind_key: &str, ui: &MainWindow) {
+        if self.project.is_layer_locked(self.context_layer) {
+            self.show_notice(format!("Слой L{} заблокирован", self.context_layer), ui);
+            return;
+        }
         let start = self.context_world_frame;
         let (name, kind) = match kind_key {
             "drop_i" => (
@@ -805,10 +1271,12 @@ impl AppState {
         };
 
         let dur = 24u64;
-        let mut target_layer = 1i32;
-        while self.project.effects.iter().any(|e| {
-            e.layer == target_layer && start < e.end_frame() && (start + dur) > e.start_frame
-        }) {
+        let mut target_layer = self.context_layer;
+        while self.project.is_layer_locked(target_layer)
+            || self.project.effects.iter().any(|e| {
+                e.layer == target_layer && start < e.end_frame() && (start + dur) > e.start_frame
+            })
+        {
             target_layer += 1;
         }
 
@@ -845,6 +1313,13 @@ impl AppState {
         let Some((id, kind)) = target else {
             return;
         };
+
+        if let Some(layer) = self.selected_item_layer(id, kind) {
+            if self.project.is_layer_locked(layer) {
+                self.show_notice(format!("Слой L{layer} заблокирован"), ui);
+                return;
+            }
+        }
 
         match kind {
             TimelineBlockKind::Video => {
@@ -928,6 +1403,12 @@ impl AppState {
         let Some((id, kind)) = self.selected_item else {
             return;
         };
+        if let Some(layer) = self.selected_item_layer(id, kind) {
+            if self.project.is_layer_locked(layer) {
+                self.show_notice(format!("Слой L{layer} заблокирован"), ui);
+                return;
+            }
+        }
         match kind {
             TimelineBlockKind::Video => {
                 let Some(orig) = self.project.clips.iter().find(|c| c.id == id).cloned() else {
@@ -967,9 +1448,16 @@ impl AppState {
     }
 
     pub fn delete_selected(&mut self, ui: &MainWindow) {
-        let Some((id, kind)) = self.selected_item.take() else {
+        let Some((id, kind)) = self.selected_item else {
             return;
         };
+        if let Some(layer) = self.selected_item_layer(id, kind) {
+            if self.project.is_layer_locked(layer) {
+                self.show_notice(format!("Слой L{layer} заблокирован"), ui);
+                return;
+            }
+        }
+        self.selected_item = None;
         self.undo_stack.push(self.project.clone());
         match kind {
             TimelineBlockKind::Video => {
@@ -983,9 +1471,25 @@ impl AppState {
                 }
             }
         }
+        let became_empty = self.project.clips.is_empty();
+        if became_empty {
+            self.playhead_frame = 0;
+            self.compiled_m4v = None;
+            self.prerender_cancel.store(true, Ordering::SeqCst);
+            self.prerender_status = "idle".to_string();
+            self.prerender_dirty_at = None;
+            let _ = self.worker.clear_cache();
+            ui.set_has_frame(false);
+        }
         self.mark_dirty();
-        self.status_text = "Deleted".to_string();
-        self.rebuild_and_load_m4v();
+        self.status_text = if self.is_ru() {
+            "Удалено".to_string()
+        } else {
+            "Deleted".to_string()
+        };
+        if !became_empty {
+            self.rebuild_and_load_m4v();
+        }
         self.sync_all_to_ui(ui);
     }
 
@@ -1443,16 +1947,6 @@ impl AppState {
         let _ = self.recent_projects.save();
     }
 
-    pub fn open_project(&mut self, ui: &MainWindow) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Moshy Project", &["moshy"])
-            .pick_file()
-        else {
-            return;
-        };
-        self.open_project_from_path(path, ui);
-    }
-
     pub fn open_recent_project(&mut self, index: usize, ui: &MainWindow) {
         let Some(entry) = self.recent_projects.entries().get(index).cloned() else {
             return;
@@ -1503,35 +1997,26 @@ impl AppState {
         }
     }
 
-    pub fn save_project(&mut self, ui: &MainWindow) {
-        if let Some(path) = self.project_path.clone() {
-            match self.project.save(&path) {
-                Ok(()) => {
-                    self.dirty = false;
-                    self.last_modified_at = Instant::now();
-                    self.status_text = "Saved".to_string();
-                    self.record_recent_project(&path);
-                }
-                Err(e) => {
-                    self.status_text = format!("Save failed: {e}");
-                }
+    pub fn save_project_existing(&mut self, ui: &MainWindow) -> bool {
+        let Some(path) = self.project_path.clone() else {
+            return false;
+        };
+        match self.project.save(&path) {
+            Ok(()) => {
+                self.dirty = false;
+                self.last_modified_at = Instant::now();
+                self.status_text = "Saved".to_string();
+                self.record_recent_project(&path);
             }
-            self.sync_project_to_ui(ui);
-        } else {
-            self.save_project_as(ui);
+            Err(e) => {
+                self.status_text = format!("Save failed: {e}");
+            }
         }
+        self.sync_project_to_ui(ui);
+        true
     }
 
-    pub fn save_project_as(&mut self, ui: &MainWindow) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Moshy Project", &["moshy"])
-            .set_directory(&self.app_dirs.projects_dir)
-            .set_file_name(format!("{}.moshy", self.project.name))
-            .save_file()
-        else {
-            return;
-        };
-
+    pub fn save_project_to_path(&mut self, path: PathBuf, ui: &MainWindow) {
         match self.project.save(&path) {
             Ok(()) => {
                 if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
@@ -1553,13 +2038,16 @@ impl AppState {
     /// Atomically autosaves ONLY when `project_path` is `Some(_)`, `dirty` is true,
     /// no pointer drag/export is active, and at least 45s have elapsed since last change.
     pub fn maybe_autosave_at(&mut self, now: Instant) -> bool {
+        if !self.settings.autosave_enabled {
+            return false;
+        }
         let Some(ref target_path) = self.project_path else {
             return false;
         };
         if !self.dirty || self.active_drag.is_some() || self.scrubbing_drag || self.exporting {
             return false;
         }
-        if now.duration_since(self.last_modified_at) < AUTOSAVE_INTERVAL {
+        if now.duration_since(self.last_modified_at) < self.settings.autosave_interval() {
             return false;
         }
 
@@ -1583,7 +2071,11 @@ impl AppState {
             Ok(()) => {
                 self.dirty = false;
                 self.last_modified_at = now;
-                self.topbar_notice = "Автосохранено".to_string();
+                self.topbar_notice = if self.is_ru() {
+                    "Автосохранено".to_string()
+                } else {
+                    "Autosaved".to_string()
+                };
                 self.topbar_notice_until = Some(now + Duration::from_secs(3));
                 true
             }
@@ -1610,16 +2102,6 @@ impl AppState {
         }
     }
 
-    pub fn import_video(&mut self, ui: &MainWindow) {
-        let Some(paths) = rfd::FileDialog::new()
-            .add_filter("Video Files", &["mp4", "mov", "mkv", "avi", "webm", "m4v"])
-            .pick_files()
-        else {
-            return;
-        };
-        self.import_video_paths(&paths, ui);
-    }
-
     pub fn paste_video_from_clipboard(&mut self, ui: &MainWindow) {
         let paths = read_clipboard_video_files();
         if paths.is_empty() {
@@ -1631,135 +2113,246 @@ impl AppState {
     }
 
     pub fn import_video_paths(&mut self, paths: &[PathBuf], ui: &MainWindow) {
+        self.import_video_paths_at(paths, None, None, ui);
+    }
+
+    pub fn import_video_paths_at(
+        &mut self,
+        paths: &[PathBuf],
+        drop_frame: Option<u64>,
+        drop_layer: Option<i32>,
+        ui: &MainWindow,
+    ) {
         if paths.is_empty() {
             return;
         }
+        if self.media_loading {
+            let msg = if self.is_ru() {
+                "Дождитесь завершения текущей загрузки"
+            } else {
+                "Please wait for the current import to finish"
+            };
+            self.show_notice(msg, ui);
+            return;
+        }
+
         let cache_dir = std::env::temp_dir().join("moshy_proxies");
         let _ = std::fs::create_dir_all(&cache_dir);
 
-        let mut imported_count = 0usize;
-        for path in paths {
-            let meta = match probe_media(path) {
-                Ok(m) => m,
-                Err(e) => {
-                    self.status_text = format!("Probe failed: {e}");
+        // Allocate clip IDs upfront on the UI thread so background work needs no lock.
+        let jobs: Vec<(u64, PathBuf)> = paths
+            .iter()
+            .cloned()
+            .map(|p| (self.project.alloc_id(), p))
+            .collect();
+        let target_format = self.project.target_format;
+        let preview_quality = self.preview_quality;
+        let tx = self.job_tx.clone();
+
+        self.media_loading = true;
+        self.media_load_progress = 0.0;
+        let analyzing = if self.is_ru() {
+            "Анализ видео..."
+        } else {
+            "Analyzing video..."
+        };
+        self.media_load_label = analyzing.to_string();
+        self.media_load_large_warning = false;
+        self.status_text = analyzing.to_string();
+        self.sync_project_to_ui(ui);
+
+        let total_files = jobs.len() as f32;
+        thread::spawn(move || {
+            let mut imported_count = 0usize;
+            let mut last_err: Option<String> = None;
+
+            for (idx, (clip_id, path)) in jobs.into_iter().enumerate() {
+                let base_progress = (idx as f32) / total_files;
+                let file_span = 1.0 / total_files;
+
+                let _ = tx.send(BackgroundJobEvent::ImportProgress {
+                    progress: base_progress,
+                    label: "Анализ видео...".to_string(),
+                    is_large_file: false,
+                });
+
+                let meta = match probe_media(&path) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        last_err = Some(format!("Probe failed: {e}"));
+                        continue;
+                    }
+                };
+
+                let file_size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                let mut is_large_file = is_large_media_import(
+                    meta.duration_secs,
+                    meta.width,
+                    meta.height,
+                    file_size_bytes,
+                );
+
+                let target_for_proxy = target_format.unwrap_or_else(|| {
+                    TargetFormat::new(meta.width, meta.height, meta.fps_num, meta.fps_den)
+                });
+                let (pw, ph) = proxy_dimensions_for_quality(&target_for_proxy, preview_quality);
+                let proxy_profile = TranscodeProfile::Proxy540p {
+                    width: pw,
+                    height: ph,
+                    gop_size: 999_999,
+                    qscale: 4,
+                };
+                let proxy_path =
+                    cache_dir.join(format!("clip_{clip_id}_q{}.avi", preview_quality.to_index()));
+
+                let initial_label = if is_large_file {
+                    "Большой файл · >2 мин · 0%".to_string()
+                } else {
+                    "Загрузка 0%".to_string()
+                };
+                let _ = tx.send(BackgroundJobEvent::ImportProgress {
+                    progress: base_progress + 0.02 * file_span,
+                    label: initial_label,
+                    is_large_file,
+                });
+
+                let started = Instant::now();
+                let tx_prog = tx.clone();
+                let transcode_res = transcode_to_avi_with_progress(
+                    &path,
+                    &proxy_path,
+                    &proxy_profile,
+                    meta.duration_secs,
+                    |pct| {
+                        let elapsed = started.elapsed().as_secs_f64();
+                        if !is_large_file && pct > 0.03 {
+                            let eta = elapsed / (pct as f64) * (1.0 - pct as f64);
+                            if eta > 120.0 {
+                                is_large_file = true;
+                            }
+                        }
+                        let mapped = base_progress + (0.02 + pct * 0.86) * file_span;
+                        let percent_int = (mapped * 100.0).round().clamp(0.0, 99.0) as u32;
+                        let label = if is_large_file {
+                            format!("Большой файл · >2 мин · {percent_int}%")
+                        } else {
+                            format!("Загрузка {percent_int}%")
+                        };
+                        let _ = tx_prog.send(BackgroundJobEvent::ImportProgress {
+                            progress: mapped,
+                            label,
+                            is_large_file,
+                        });
+                    },
+                );
+
+                if let Err(e) = transcode_res {
+                    last_err = Some(format!("Transcode failed: {e}"));
                     continue;
                 }
-            };
 
-            let target_for_proxy = self.project.target_format.unwrap_or_else(|| {
-                TargetFormat::new(meta.width, meta.height, meta.fps_num, meta.fps_den)
-            });
-            let (pw, ph) = proxy_dimensions_for_quality(&target_for_proxy, self.preview_quality);
-            let proxy_profile = TranscodeProfile::Proxy540p {
-                width: pw,
-                height: ph,
-                gop_size: 999_999,
-                qscale: 4,
-            };
+                let proxy_meta = probe_media(&proxy_path).ok();
+                let actual_pw = proxy_meta.as_ref().map(|m| m.width).unwrap_or(pw);
+                let actual_ph = proxy_meta.as_ref().map(|m| m.height).unwrap_or(ph);
 
-            let clip_id = self.project.alloc_id();
-            let proxy_path = cache_dir.join(format!("clip_{clip_id}_q{}.avi", self.preview_quality.to_index()));
+                let stream = match std::fs::read(&proxy_path).and_then(|b| {
+                    parse_avi_mpeg4(&b)
+                        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+                }) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        last_err = Some(format!("AVI parse failed: {e}"));
+                        continue;
+                    }
+                };
 
-            if let Err(e) = transcode_to_avi(path, &proxy_path, &proxy_profile) {
-                self.status_text = format!("Transcode failed: {e}");
-                continue;
-            }
-            self.proxy_cache.insert((clip_id, self.preview_quality), proxy_path.clone());
-
-            let proxy_meta = probe_media(&proxy_path).ok();
-            let actual_pw = proxy_meta.as_ref().map(|m| m.width).unwrap_or(pw);
-            let actual_ph = proxy_meta.as_ref().map(|m| m.height).unwrap_or(ph);
-
-            let stream = match std::fs::read(&proxy_path).and_then(|b| {
-                parse_avi_mpeg4(&b)
-                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-            }) {
-                Ok(s) => s,
-                Err(e) => {
-                    self.status_text = format!("AVI parse failed: {e}");
-                    continue;
-                }
-            };
-
-            if imported_count == 0 {
-                self.undo_stack.push(self.project.clone());
-            }
-
-            let start_frame = self.project.total_duration_frames();
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("clip")
-                .to_string();
-            let duration_frames = stream.frames.len() as u64;
-
-            let audio_wav_path = if meta.has_audio {
-                let wav_path = cache_dir.join(format!("audio_{clip_id}.wav"));
-                if extract_audio_wav(path, &wav_path).is_ok() {
-                    Some(wav_path)
+                let audio_wav_path = if meta.has_audio {
+                    let _ = tx.send(BackgroundJobEvent::ImportProgress {
+                        progress: base_progress + 0.92 * file_span,
+                        label: if is_large_file {
+                            "Большой файл · Аудио...".to_string()
+                        } else {
+                            "Аудио...".to_string()
+                        },
+                        is_large_file,
+                    });
+                    let wav_path = cache_dir.join(format!("audio_{clip_id}.wav"));
+                    if extract_audio_wav(&path, &wav_path).is_ok() {
+                        Some(wav_path)
+                    } else {
+                        None
+                    }
                 } else {
                     None
-                }
-            } else {
-                None
-            };
+                };
 
-            self.project.add_clip(VideoClip {
-                id: clip_id,
-                name,
-                source_path: path.clone(),
-                proxy_avi_path: Some(proxy_path),
-                full_avi_path: None,
-                timeline_start_frame: start_frame,
-                source_in_frame: 0,
-                duration_frames,
-                width: meta.width,
-                height: meta.height,
-                fps_num: meta.fps_num,
-                fps_den: meta.fps_den,
-                proxy_width: actual_pw,
-                proxy_height: actual_ph,
-                layer: 0,
-                drop_leading_iframe: false,
-                audio_wav_path,
-                hidden: false,
-                reversed: false,
-                speed: 1.0,
-                retimed_proxy_avi_path: None,
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("clip")
+                    .to_string();
+                let duration_frames = stream.frames.len() as u64;
+
+                let clip = VideoClip {
+                    id: clip_id,
+                    name,
+                    source_path: path,
+                    proxy_avi_path: Some(proxy_path),
+                    full_avi_path: None,
+                    timeline_start_frame: 0,
+                    source_in_frame: 0,
+                    duration_frames,
+                    width: meta.width,
+                    height: meta.height,
+                    fps_num: meta.fps_num,
+                    fps_den: meta.fps_den,
+                    proxy_width: actual_pw,
+                    proxy_height: actual_ph,
+                    layer: 0,
+                    drop_leading_iframe: false,
+                    audio_wav_path,
+                    hidden: false,
+                    reversed: false,
+                    speed: 1.0,
+                    retimed_proxy_avi_path: None,
+                };
+
+                let _ = tx.send(BackgroundJobEvent::ImportClipReady {
+                    clip: Box::new(clip),
+                    stream,
+                    drop_frame,
+                    drop_layer,
+                });
+                imported_count += 1;
+            }
+
+            let _ = tx.send(BackgroundJobEvent::ImportDone {
+                imported_count,
+                error: last_err,
             });
-            self.parsed_streams.insert(clip_id, stream);
-            self.selected_item = Some((clip_id, TimelineBlockKind::Video));
-            imported_count += 1;
-        }
-
-        if imported_count > 0 {
-            self.mark_dirty();
-            self.status_text = format!("Imported {imported_count} clip(s)");
-            self.rebuild_and_load_m4v();
-            self.sync_all_to_ui(ui);
-        } else {
-            self.sync_project_to_ui(ui);
-        }
+        });
     }
 
-    pub fn export_mp4(&mut self, ui: &MainWindow) {
+    pub fn prepare_export_name(&mut self, ui: &MainWindow) -> Option<String> {
         if self.exporting {
-            return;
+            return None;
         }
         if self.project.clips.is_empty() {
             self.status_text = "Nothing to export".to_string();
             self.sync_project_to_ui(ui);
+            return None;
+        }
+        Some(self.project.name.clone())
+    }
+
+    pub fn export_mp4_to_path(&mut self, out_path: PathBuf, ui: &MainWindow) {
+        if self.exporting || self.project.clips.is_empty() {
             return;
         }
-
-        let Some(out_path) = rfd::FileDialog::new()
-            .add_filter("MP4 Video", &["mp4"])
-            .set_file_name(format!("{}.mp4", self.project.name))
-            .save_file()
-        else {
-            return;
-        };
+        if let Some(parent) = out_path.parent() {
+            self.settings.last_export_dir = Some(parent.to_path_buf());
+            self.save_settings_quietly();
+        }
 
         let encoder = self.encoder;
         let project_clone = self.project.clone();
@@ -2084,16 +2677,24 @@ impl AppState {
     }
 
     pub fn jump_home(&mut self, ui: &MainWindow) {
-        self.scrub_to_frame(0, ui);
+        if let Some((start, _)) = self.project.timeline_bounds() {
+            self.scrub_to_frame(start.max(0) as u64, ui);
+        } else {
+            self.scrub_to_frame(0, ui);
+        }
     }
 
     pub fn jump_end(&mut self, ui: &MainWindow) {
-        let total = self
-            .compiled_m4v
-            .as_ref()
-            .map(|c| c.frame_count() as u64)
-            .unwrap_or_else(|| self.project.total_duration_frames());
-        self.scrub_to_frame(total.saturating_sub(1), ui);
+        if let Some((_, end)) = self.project.timeline_bounds() {
+            self.scrub_to_frame(end.saturating_sub(1).max(0) as u64, ui);
+        } else {
+            let total = self
+                .compiled_m4v
+                .as_ref()
+                .map(|c| c.frame_count() as u64)
+                .unwrap_or(0);
+            self.scrub_to_frame(total.saturating_sub(1), ui);
+        }
     }
 
     pub fn tick_playback(&mut self, dt_secs: f64, ui: &MainWindow) {
@@ -2103,15 +2704,23 @@ impl AppState {
             }
         }
 
-        let total = self
-            .compiled_m4v
-            .as_ref()
-            .map(|c| c.frame_count() as u64)
-            .unwrap_or_else(|| self.project.total_duration_frames());
+        let Some((bounds_start, bounds_end)) = self.project.timeline_bounds() else {
+            if self.playback.is_playing {
+                self.playback.is_playing = false;
+                self.audio_engine.set_playing(false);
+                self.sync_player_to_ui(ui);
+            }
+            return;
+        };
+        let min_f = bounds_start.max(0) as u64;
+        let max_f = bounds_end.max(0) as u64;
         let fps = self.project.effective_target_format().fps();
         let was_playing = self.playback.is_playing;
         let prev_frame = self.playhead_frame;
-        if let Some(next_frame) = self.playback.tick(dt_secs, fps, self.playhead_frame, total) {
+        if let Some(mut next_frame) = self.playback.tick(dt_secs, fps, self.playhead_frame, max_f) {
+            if next_frame < min_f {
+                next_frame = min_f;
+            }
             if next_frame < prev_frame && self.playback.is_playing {
                 self.audio_engine.seek_to_frame(next_frame);
             }
@@ -2163,6 +2772,13 @@ impl AppState {
             .join(format!("prerender_gen_{}.yuv", self.generation));
         let _ = std::fs::remove_file(old_yuv);
         let _ = self.worker.clear_cache();
+
+        if self.project.clips.is_empty() {
+            self.compiled_m4v = None;
+            self.prerender_status = "idle".to_string();
+            self.prerender_dirty_at = None;
+            return;
+        }
 
         let tf = self.project.effective_target_format();
         let (w, h) = self
@@ -2266,11 +2882,109 @@ impl AppState {
                         self.sync_player_to_ui(ui);
                     }
                 }
+                BackgroundJobEvent::ImportProgress {
+                    progress,
+                    label,
+                    is_large_file,
+                } => {
+                    self.media_loading = true;
+                    self.media_load_progress = progress.clamp(0.0, 1.0);
+                    self.media_load_label = label;
+                    self.media_load_large_warning = is_large_file;
+                    ui.set_media_loading(true);
+                    ui.set_media_load_progress(self.media_load_progress);
+                    ui.set_media_load_label(SharedString::from(&self.media_load_label));
+                    ui.set_media_load_large_warning(self.media_load_large_warning);
+                }
+                BackgroundJobEvent::ImportClipReady {
+                    mut clip,
+                    stream,
+                    drop_frame,
+                    drop_layer,
+                } => {
+                    self.undo_stack.push(self.project.clone());
+                    let start_frame = drop_frame.unwrap_or_else(|| self.project.total_duration_frames());
+                    clip.timeline_start_frame = start_frame;
+                    if let Some(layer) = drop_layer {
+                        clip.layer = layer;
+                    }
+                    let clip_id = clip.id;
+                    if let Some(ref proxy_path) = clip.proxy_avi_path {
+                        self.proxy_cache
+                            .insert((clip_id, self.preview_quality), proxy_path.clone());
+                    }
+                    self.project.add_clip(*clip);
+                    self.parsed_streams.insert(clip_id, stream);
+                    self.selected_item = Some((clip_id, TimelineBlockKind::Video));
+                    self.mark_dirty();
+                    self.rebuild_and_load_m4v();
+                    self.sync_all_to_ui(ui);
+                }
+                BackgroundJobEvent::ImportDone {
+                    imported_count,
+                    error,
+                } => {
+                    self.media_loading = false;
+                    self.media_load_progress = 0.0;
+                    self.media_load_label.clear();
+                    self.media_load_large_warning = false;
+                    if imported_count > 0 {
+                        self.status_text = format!("Imported {imported_count} clip(s)");
+                    } else if let Some(err) = error {
+                        self.status_text = err.clone();
+                        self.show_notice(err, ui);
+                    }
+                    self.sync_all_to_ui(ui);
+                }
                 BackgroundJobEvent::ExportDone { message } => {
                     self.exporting = false;
                     self.export_status = String::new();
                     self.status_text = message;
                     self.sync_project_to_ui(ui);
+                }
+                BackgroundJobEvent::UpdateCheckDone { result, silent } => {
+                    if !silent {
+                        self.update_checking = false;
+                    }
+                    match result {
+                        UpdateCheckResult::UpToDate { version } => {
+                            if !silent {
+                                self.update_available = false;
+                                self.update_latest_version.clear();
+                                self.update_release_url = None;
+                                self.update_status = if self.is_ru() {
+                                    format!("Установлена актуальная версия (v{version})")
+                                } else {
+                                    format!("You are up to date (v{version})")
+                                };
+                                self.sync_settings_to_ui(ui);
+                            }
+                        }
+                        UpdateCheckResult::Available { latest, url } => {
+                            self.update_available = true;
+                            self.update_latest_version = latest.clone();
+                            self.update_release_url = Some(url);
+                            self.update_status = if self.is_ru() {
+                                format!("Доступно обновление: v{latest}")
+                            } else {
+                                format!("Update available: v{latest}")
+                            };
+                            self.sync_settings_to_ui(ui);
+                        }
+                        UpdateCheckResult::Error(err) => {
+                            if !silent {
+                                self.update_available = false;
+                                self.update_latest_version.clear();
+                                self.update_release_url = None;
+                                self.update_status = if self.is_ru() {
+                                    format!("Ошибка проверки: {err}")
+                                } else {
+                                    format!("Update check failed: {err}")
+                                };
+                                self.sync_settings_to_ui(ui);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2332,5 +3046,50 @@ mod tests {
         assert_eq!(reloaded.name, "Updated Autosave");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_empty_to_one_clip_context_transition_produces_single_aligned_row() {
+        let mut st = AppState::new();
+        assert!(compute_layer_rows(&st.project, &st.camera, None, None).is_empty());
+
+        st.context_world_frame = 24;
+        st.context_layer = -2;
+        let cid = st.project.add_clip(VideoClip {
+            id: 0,
+            name: "first.mp4".into(),
+            source_path: PathBuf::from("first.mp4"),
+            proxy_avi_path: None,
+            full_avi_path: None,
+            timeline_start_frame: st.context_world_frame,
+            source_in_frame: 0,
+            duration_frames: 60,
+            width: 1280,
+            height: 720,
+            fps_num: 30,
+            fps_den: 1,
+            proxy_width: 640,
+            proxy_height: 360,
+            layer: st.context_layer,
+            drop_leading_iframe: false,
+            audio_wav_path: None,
+            hidden: false,
+            reversed: false,
+            speed: 1.0,
+            retimed_proxy_avi_path: None,
+        });
+        st.selected_item = Some((cid, TimelineBlockKind::Video));
+
+        let rows = compute_layer_rows(&st.project, &st.camera, None, Some(st.context_layer));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].layer, -2);
+        assert!(rows[0].has_media);
+        assert!(rows[0].is_selected);
+
+        let (videos, effects) = project_all_blocks(&st.project, &st.camera, st.selected_item);
+        assert_eq!(videos.len(), 1);
+        assert!(effects.is_empty());
+        assert_eq!(rows[0].y, videos[0].y);
+        assert_eq!(rows[0].height, videos[0].h);
     }
 }

@@ -168,6 +168,24 @@ impl YuvLruCache {
         Self::new(MAX_CACHE_BYTES, pool)
     }
 
+    pub fn max_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
+    pub fn set_max_bytes(&mut self, max_bytes: usize) {
+        self.max_bytes = max_bytes;
+        while self.current_bytes > self.max_bytes {
+            let Some(evict_key) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(evicted) = self.entries.remove(&evict_key) {
+                self.current_bytes = self.current_bytes.saturating_sub(evicted.data.len());
+                self.pool.release(evicted.data);
+                self.evictions += 1;
+            }
+        }
+    }
+
     pub fn current_bytes(&self) -> usize {
         self.current_bytes
     }

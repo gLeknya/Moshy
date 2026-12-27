@@ -77,6 +77,7 @@ export component FxPopover inherits Rectangle {
     in property <string> donor-label: "Авто (другой слой)";
     in property <int> fade-in-frames: 0;
     in property <int> fade-out-frames: 0;
+    in property <bool> is-ru: true;
 
     callback close();
     callback toggle-enabled();
@@ -147,7 +148,7 @@ export component FxPopover inherits Rectangle {
         }
 
         TogglePill {
-            label: "Effect Enabled";
+            label: root.is-ru ? "Эффект включён" : "Effect Enabled";
             checked: root.fx-enabled;
             toggled => { root.toggle-enabled(); }
         }
@@ -155,12 +156,12 @@ export component FxPopover inherits Rectangle {
         if root.fx-kind == "drop_i" : VerticalLayout {
             spacing: 6px;
             TogglePill {
-                label: "Include Frame 0";
+                label: root.is-ru ? "Включая кадр 0" : "Include Frame 0";
                 checked: root.flag-a;
                 toggled => { root.update-params(root.param-a, root.param-b, !root.flag-a, root.flag-b); }
             }
             TogglePill {
-                label: "Preserve Frame Count";
+                label: root.is-ru ? "Сохранять кол-во кадров" : "Preserve Frame Count";
                 checked: root.flag-b;
                 toggled => { root.update-params(root.param-a, root.param-b, root.flag-a, !root.flag-b); }
             }
@@ -170,7 +171,7 @@ export component FxPopover inherits Rectangle {
             spacing: 8px;
             HorizontalLayout {
                 alignment: space-between;
-                Text { text: "Source Offset"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+                Text { text: root.is-ru ? "Смещение источника" : "Source Offset"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
                 HorizontalLayout {
                     spacing: 6px;
                     StepButton { label: "-"; clicked => { root.update-params(max(0.0, root.param-a - 1.0), root.param-b, root.flag-a, root.flag-b); } }
@@ -180,7 +181,7 @@ export component FxPopover inherits Rectangle {
             }
             HorizontalLayout {
                 alignment: space-between;
-                Text { text: "Repeat Count"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+                Text { text: root.is-ru ? "Повторов" : "Repeat Count"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
                 HorizontalLayout {
                     spacing: 6px;
                     StepButton { label: "-"; clicked => { root.update-params(root.param-a, max(1.0, root.param-b - 1.0), root.flag-a, root.flag-b); } }
@@ -194,7 +195,7 @@ export component FxPopover inherits Rectangle {
             spacing: 8px;
             HorizontalLayout {
                 alignment: space-between;
-                Text { text: "MV Gain"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+                Text { text: root.is-ru ? "Усиление MV" : "MV Gain"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
                 HorizontalLayout {
                     spacing: 6px;
                     StepButton { label: "-"; clicked => { root.update-params(max(0.1, root.param-a - 0.25), root.param-b, root.flag-a, root.flag-b); } }
@@ -204,7 +205,7 @@ export component FxPopover inherits Rectangle {
             }
             HorizontalLayout {
                 alignment: space-between;
-                Text { text: "Threshold"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+                Text { text: root.is-ru ? "Порог" : "Threshold"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
                 HorizontalLayout {
                     spacing: 6px;
                     StepButton { label: "-"; clicked => { root.update-params(root.param-a, max(0.0, root.param-b - 8.0), root.flag-a, root.flag-b); } }
@@ -218,7 +219,7 @@ export component FxPopover inherits Rectangle {
             spacing: 8px;
             HorizontalLayout {
                 alignment: space-between;
-                Text { text: "Intensity"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+                Text { text: root.is-ru ? "Интенсивность" : "Intensity"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
                 HorizontalLayout {
                     spacing: 6px;
                     StepButton { label: "-"; clicked => { root.update-params(max(0.01, root.param-a - 0.05), root.param-b, root.flag-a, root.flag-b); } }
@@ -257,7 +258,7 @@ export component FxPopover inherits Rectangle {
                 }
             }
             TogglePill {
-                label: "Preserve VOP Headers";
+                label: root.is-ru ? "Беречь заголовки VOP" : "Preserve VOP Headers";
                 checked: root.flag-a;
                 toggled => { root.update-params(root.param-a, root.param-b, !root.flag-a, root.flag-b); }
             }
@@ -277,7 +278,7 @@ export component FxPopover inherits Rectangle {
                     padding-right: 10px;
                     alignment: space-between;
                     Text {
-                        text: "Донор";
+                        text: root.is-ru ? "Донор" : "Donor";
                         color: #cbd5e1;
                         font-size: 11px;
                         vertical-alignment: center;
@@ -300,7 +301,7 @@ export component FxPopover inherits Rectangle {
 
             HorizontalLayout {
                 alignment: space-between;
-                Text { text: "Сила переноса"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+                Text { text: root.is-ru ? "Сила переноса" : "Transfer Strength"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
                 HorizontalLayout {
                     spacing: 6px;
                     StepButton { label: "-"; clicked => { root.update-params(max(0.5, round((root.param-a - 0.1) * 10.0) / 10.0), root.param-b, root.flag-a, root.flag-b); } }
@@ -313,7 +314,7 @@ export component FxPopover inherits Rectangle {
         Rectangle { height: 1px; background: #ffffff18; }
         HorizontalLayout {
             alignment: space-between;
-            Text { text: "Fade In (кадры)"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+            Text { text: root.is-ru ? "Fade In (кадры)" : "Fade In (frames)"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
             HorizontalLayout {
                 spacing: 6px;
                 StepButton { label: "-"; clicked => { root.update-fades(max(0, root.fade-in-frames - 1), root.fade-out-frames); } }
@@ -323,7 +324,7 @@ export component FxPopover inherits Rectangle {
         }
         HorizontalLayout {
             alignment: space-between;
-            Text { text: "Fade Out (кадры)"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+            Text { text: root.is-ru ? "Fade Out (кадры)" : "Fade Out (frames)"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
             HorizontalLayout {
                 spacing: 6px;
                 StepButton { label: "-"; clicked => { root.update-fades(root.fade-in-frames, max(0, root.fade-out-frames - 1)); } }

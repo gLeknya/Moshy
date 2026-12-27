@@ -114,14 +114,10 @@ impl Camera2D {
         while wx <= end_wx && guard < 200 {
             let (sx, _) = self.world_to_screen(wx, 0.0);
             let frame_idx = wx.round() as i64;
-            let major = frame_idx == 0 || (frame_idx % (frame_step as i64 * 5).max(1) == 0);
+            let major = frame_idx % (frame_step as i64 * 5).max(1) == 0;
             lines.vertical.push(GridLine {
                 pos: sx,
-                label: if frame_idx >= 0 {
-                    format!("{frame_idx}")
-                } else {
-                    String::new()
-                },
+                label: format!("{frame_idx}"),
                 major,
             });
             wx += frame_step;

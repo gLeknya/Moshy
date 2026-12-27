@@ -83,6 +83,8 @@ export component PlayerBar inherits Rectangle {
     in property <float> spinner-angle: 0.0;
     in property <string> preview-quality-label: "2x";
     in property <int> preview-quality-index: 2;
+    in property <bool> show-frame-badge: true;
+    in property <bool> is-ru: true;
 
     callback toggle-play();
     callback step-back();
@@ -118,7 +120,7 @@ export component PlayerBar inherits Rectangle {
             vertical-alignment: center;
         }
 
-        Rectangle {
+        if root.show-frame-badge : Rectangle {
             y: (parent.height - self.height) / 2;
             width: 96px;
             height: 24px;
@@ -158,7 +160,7 @@ export component PlayerBar inherits Rectangle {
         }
     }
 
-    // Center: Transport controls strictly centered
+    // Center: Transport controls strictly centered (Motion Vectors on left opposite Loop/Repeat on right)
     HorizontalLayout {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
@@ -168,158 +170,135 @@ export component PlayerBar inherits Rectangle {
 
         IconButton {
             y: 1px;
+            active: root.show-motion-vectors;
+            active-color: #8b5cf6;
+            icon-path: MoshyIcons.motion-vectors;
+            tooltip: root.is-ru ? "Motion Vectors (M)" : "Motion Vectors (M)";
+            clicked => { root.toggle-motion-vectors(); }
+        }
+
+        IconButton {
+            y: 1px;
             icon-path: MoshyIcons.seek-back-5s;
-            tooltip: "Назад на 5 сек (Shift+←)";
+            tooltip: root.is-ru ? "Назад на 5 сек (Shift+←)" : "Back 5s (Shift+←)";
             clicked => { root.step-seconds(-5); }
         }
 
         IconButton {
             y: 1px;
             icon-path: MoshyIcons.step-back;
+            tooltip: root.is-ru ? "Кадр назад (←)" : "Previous Frame (←)";
             clicked => { root.step-back(); }
         }
 
-            // Play / Pause button with Prerender Spinner
-            Rectangle {
-                width: 34px;
-                height: 30px;
-                border-radius: 8px;
-                background: root.is-prerendering ? #374151 : (root.is-playing ? #ef4444 : #3b82f6);
-                opacity: root.is-prerendering ? 0.75 : 1.0;
+        // Play / Pause button with Prerender Spinner
+        Rectangle {
+            width: 34px;
+            height: 30px;
+            border-radius: 8px;
+            background: root.is-prerendering ? #374151 : (root.is-playing ? #ef4444 : #3b82f6);
+            opacity: root.is-prerendering ? 0.75 : 1.0;
 
-                if !root.is-prerendering : FillIcon {
-                    width: 15px;
-                    height: 15px;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    fill: #ffffff;
-                    commands: root.is-playing
-                        ? MoshyIcons.pause
-                        : MoshyIcons.play;
-                }
-
-                if root.is-prerendering : StrokeIcon {
-                    width: 16px;
-                    height: 16px;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    stroke: #93c5fd;
-                    stroke-width: 2.5px;
-                    commands: MoshyIcons.spinner;
-                    transform-rotation: root.spinner-angle * 1deg;
-                }
-
-                TouchArea {
-                    enabled: !root.is-prerendering;
-                    mouse-cursor: root.is-prerendering ? default : pointer;
-                    clicked => { root.toggle-play(); }
-                }
+            if !root.is-prerendering : FillIcon {
+                width: 15px;
+                height: 15px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                fill: #ffffff;
+                commands: root.is-playing
+                    ? MoshyIcons.pause
+                    : MoshyIcons.play;
             }
 
-            IconButton {
-                y: 1px;
-                icon-path: MoshyIcons.step-forward;
-                clicked => { root.step-forward(); }
+            if root.is-prerendering : StrokeIcon {
+                width: 16px;
+                height: 16px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                stroke: #93c5fd;
+                stroke-width: 2.5px;
+                commands: MoshyIcons.spinner;
+                transform-rotation: root.spinner-angle * 1deg;
             }
 
-            IconButton {
-                y: 1px;
-                icon-path: MoshyIcons.seek-forward-5s;
-                tooltip: "Вперёд на 5 сек (Shift+→)";
-                clicked => { root.step-seconds(5); }
-            }
-
-            IconButton {
-                y: 1px;
-                active: root.loop-enabled;
-                icon-path: MoshyIcons.loop;
-                clicked => { root.toggle-loop(); }
+            TouchArea {
+                enabled: !root.is-prerendering;
+                mouse-cursor: root.is-prerendering ? default : pointer;
+                clicked => { root.toggle-play(); }
             }
         }
 
-        // Right: Motion Vectors toggle & PreviewQuality dropdown (8x, 4x, 2x, Без потери)
-        HorizontalLayout {
-            x: parent.width - self.width - 12px;
-            y: (parent.height - self.height) / 2;
+        IconButton {
+            y: 1px;
+            icon-path: MoshyIcons.step-forward;
+            tooltip: root.is-ru ? "Кадр вперёд (→)" : "Next Frame (→)";
+            clicked => { root.step-forward(); }
+        }
+
+        IconButton {
+            y: 1px;
+            icon-path: MoshyIcons.seek-forward-5s;
+            tooltip: root.is-ru ? "Вперёд на 5 сек (Shift+→)" : "Forward 5s (Shift+→)";
+            clicked => { root.step-seconds(5); }
+        }
+
+        IconButton {
+            y: 1px;
+            active: root.loop-enabled;
+            icon-path: MoshyIcons.loop;
+            tooltip: root.is-ru ? "Повторять" : "Repeat";
+            clicked => { root.toggle-loop(); }
+        }
+    }
+
+    // Right: PreviewQuality dropdown (8x, 4x, 2x, Без потери / Lossless)
+    HorizontalLayout {
+        x: parent.width - self.width - 12px;
+        y: (parent.height - self.height) / 2;
+        height: 28px;
+        spacing: 6px;
+        alignment: end;
+
+        qual-btn := Rectangle {
             height: 28px;
-            spacing: 6px;
-            alignment: end;
+            width: qual-row.preferred-width + 16px;
+            border-radius: 6px;
+            background: qual-touch.has-hover ? #ffffff1e : #ffffff10;
+            border-width: 1px;
+            border-color: #ffffff20;
 
-            Rectangle {
-                height: 28px;
-                width: mv-row.preferred-width + 14px;
-                border-radius: 6px;
-                background: root.show-motion-vectors ? #8b5cf638 : (mv-touch.has-hover ? #ffffff18 : #ffffff0e);
-                border-width: 1px;
-                border-color: root.show-motion-vectors ? #8b5cf6aa : #ffffff1a;
+            qual-row := HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 5px;
 
-                mv-row := HorizontalLayout {
-                    padding-left: 7px;
-                    padding-right: 7px;
-                    spacing: 4px;
-
-                    StrokeIcon {
-                        width: 14px;
-                        height: 14px;
-                        y: (parent.height - self.height) / 2;
-                        stroke: root.show-motion-vectors ? #c4b5fd : (mv-touch.has-hover ? #FFFFFF : #E2E8F0);
-                        commands: MoshyIcons.motion-vectors;
-                    }
-                    Text {
-                        text: "MV";
-                        color: root.show-motion-vectors ? #ede9fe : (mv-touch.has-hover ? #FFFFFF : #E2E8F0);
-                        font-size: 10px;
-                        font-weight: 700;
-                        vertical-alignment: center;
-                    }
+                Text {
+                    text: root.preview-quality-label;
+                    color: #e5e7eb;
+                    font-size: 11px;
+                    font-weight: 600;
+                    vertical-alignment: center;
                 }
-
-                mv-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.toggle-motion-vectors(); }
+                StrokeIcon {
+                    y: (parent.height - self.height) / 2;
+                    width: 14px;
+                    height: 14px;
+                    commands: MoshyIcons.chevron-down;
+                    stroke: qual-touch.has-hover ? #FFFFFF : #E2E8F0;
                 }
             }
 
-            qual-btn := Rectangle {
-                height: 28px;
-                width: qual-row.preferred-width + 16px;
-                border-radius: 6px;
-                background: qual-touch.has-hover ? #ffffff1e : #ffffff10;
-                border-width: 1px;
-                border-color: #ffffff20;
-
-                qual-row := HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 8px;
-                    spacing: 5px;
-
-                    Text {
-                        text: root.preview-quality-label;
-                        color: #e5e7eb;
-                        font-size: 11px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
-                    StrokeIcon {
-                        y: (parent.height - self.height) / 2;
-                        width: 14px;
-                        height: 14px;
-                        commands: MoshyIcons.chevron-down;
-                        stroke: qual-touch.has-hover ? #FFFFFF : #E2E8F0;
-                    }
-                }
-
-                qual-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { quality-popup.show(); }
-                }
+            qual-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { quality-popup.show(); }
             }
         }
+    }
 
     quality-popup := PopupWindow {
         x: parent.width - self.width - 12px;
         y: -self.height - 8px;
-        width: 130px;
+        width: 140px;
         close-policy: close-on-click-outside;
 
         Rectangle {
@@ -333,7 +312,7 @@ export component PlayerBar inherits Rectangle {
                 spacing: 2px;
 
                 QualityItem {
-                    label: "8x (Быстро)";
+                    label: root.is-ru ? "8x (Быстро)" : "8x (Fast)";
                     selected: root.preview-quality-index == 0;
                     triggered => { quality-popup.close(); root.select-preview-quality(0); }
                 }
@@ -343,12 +322,12 @@ export component PlayerBar inherits Rectangle {
                     triggered => { quality-popup.close(); root.select-preview-quality(1); }
                 }
                 QualityItem {
-                    label: "2x (По умолч.)";
+                    label: root.is-ru ? "2x (По умолч.)" : "2x (Default)";
                     selected: root.preview-quality-index == 2;
                     triggered => { quality-popup.close(); root.select-preview-quality(2); }
                 }
                 QualityItem {
-                    label: "Без потери";
+                    label: root.is-ru ? "Без потери" : "Lossless";
                     selected: root.preview-quality-index == 3;
                     triggered => { quality-popup.close(); root.select-preview-quality(3); }
                 }

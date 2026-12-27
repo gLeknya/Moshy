@@ -1,17 +1,19 @@
 import { Topbar, RecentProjectItem } from "topbar.slint";
 import { ViewportBg } from "viewport_bg.slint";
 import { InfiniteCanvas, GridLineItem, TimelineBlockItem } from "canvas.slint";
+import { TrackHeaders, LayerRowItem } from "track_headers.slint";
 import { ContextMenuOverlay } from "context_menu.slint";
 import { FxPopover } from "fx_popover.slint";
 import { ClipPopover } from "clip_popover.slint";
 import { PlayerBar } from "player_bar.slint";
+import { SettingsModal } from "settings_modal.slint";
 import { MoshyIcons } from "icons.slint";
 
-export { GridLineItem, TimelineBlockItem, RecentProjectItem }
+export { GridLineItem, TimelineBlockItem, RecentProjectItem, LayerRowItem }
 
 export component MainWindow inherits Window {
     title: "Moshy";
-    icon: @image-url("../assets/moshy.png");
+    icon: @image-url("../assets/moshy.svg");
     no-frame: true;
     background: #0D0F14;
     preferred-width: 1360px;
@@ -28,16 +30,22 @@ export component MainWindow inherits Window {
     in property <string> low-ram-warning: "";
     in property <bool> exporting: false;
     in property <string> export-status: "";
+    in property <bool> media-loading: false;
+    in property <float> media-load-progress: 0.0;
+    in property <string> media-load-label: "";
+    in property <bool> media-load-large-warning: false;
     in property <string> topbar-notice: "";
     in property <[RecentProjectItem]> recent-projects;
     in property <string> app-version: "Moshy v0.1.0";
     in property <bool> window-maximized: false;
+    in property <bool> is-ru: true;
     in-out property <bool> clean-preview-mode: false;
 
     // PlayerBar properties
     in property <bool> is-playing: false;
     in property <bool> loop-enabled: true;
     in property <bool> show-motion-vectors: false;
+    in property <bool> show-frame-badge: true;
     in property <string> timecode: "00:00:00:00";
     in property <string> vop-badge: "--";
     in property <bool> is-prerendering: false;
@@ -47,18 +55,18 @@ export component MainWindow inherits Window {
 
     in property <[GridLineItem]> grid-v-lines;
     in property <[GridLineItem]> grid-h-lines;
+    in property <[LayerRowItem]> layer-rows;
     in property <[TimelineBlockItem]> video-blocks;
     in property <[TimelineBlockItem]> fx-blocks;
     in property <[length]> iframe-markers;
     in property <[length]> baked-markers;
     in property <length> playhead-x: 160px;
     in property <int> playhead-frame: 0;
-    in property <length> origin-y: 420px;
     in property <bool> snap-line-visible: false;
     in property <length> snap-line-x: 0px;
     in property <bool> hover-trim-edge: false;
 
-    in property <string> format-badge: "Auto Format";
+    in property <string> format-badge: "Нет формата";
     in property <image> frame-image;
     in property <bool> has-frame: false;
 
@@ -93,6 +101,26 @@ export component MainWindow inherits Window {
     in property <bool> clip-pop-reversed: false;
     in property <float> clip-pop-speed: 1.0;
 
+    // Settings modal properties
+    in-out property <bool> settings-open: false;
+    in property <int> settings-language-index: 0;
+    in property <string> settings-projects-dir: "";
+    in property <bool> settings-autosave-enabled: true;
+    in property <int> settings-autosave-interval-secs: 45;
+    in property <int> settings-startup-behavior-index: 0;
+    in property <int> settings-default-preview-quality-index: 2;
+    in property <int> settings-ram-cache-index: 1;
+    in property <string> settings-disk-cache-size-label: "0.0 MB";
+    in property <string> settings-ffmpeg-path-display: "";
+    in property <string> settings-ffprobe-path-display: "";
+    in property <int> settings-preferred-encoder-index: 0;
+    in property <int> settings-export-dir-mode-index: 0;
+    in property <string> settings-export-custom-dir-display: "";
+    in property <bool> settings-update-checking: false;
+    in property <string> settings-update-status: "";
+    in property <bool> settings-update-available: false;
+    in property <string> settings-update-latest-version: "";
+
     callback request-window-drag();
     public function focus-root() { root-focus.focus(); }
     callback minimize-window();
@@ -113,10 +141,32 @@ export component MainWindow inherits Window {
     callback ctrl-key-pressed();
     callback ctrl-key-released();
     callback other-key-pressed();
-    callback reset-zoom();
     callback bake-current-frame();
     callback delete-baked-frame();
     callback cycle-donor-clip();
+
+    callback open-settings();
+    callback close-settings();
+    callback settings-set-language(int);
+    callback settings-pick-projects-dir();
+    callback settings-open-projects-dir();
+    callback settings-toggle-autosave();
+    callback settings-set-autosave-interval(int);
+    callback settings-set-startup-behavior(int);
+    callback settings-set-default-preview-quality(int);
+    callback settings-set-ram-cache-index(int);
+    callback settings-clear-disk-cache();
+    callback settings-toggle-show-frame-badge();
+    callback settings-pick-ffmpeg-path();
+    callback settings-reset-ffmpeg-path();
+    callback settings-pick-ffprobe-path();
+    callback settings-reset-ffprobe-path();
+    callback settings-set-preferred-encoder(int);
+    callback settings-set-export-dir-mode(int);
+    callback settings-pick-export-custom-dir();
+    callback settings-open-github();
+    callback settings-check-updates();
+    callback settings-open-update-release();
 
     callback canvas-pan(length, length);
     callback canvas-zoom(length, length, float, bool);
@@ -159,6 +209,10 @@ export component MainWindow inherits Window {
     callback jump-home();
     callback jump-end();
 
+    callback toggle-layer-locked(int);
+    callback toggle-layer-hidden(int);
+    callback toggle-layer-muted(int);
+
     root-focus := FocusScope {
         width: 100%;
         height: 100%;
@@ -177,6 +231,29 @@ export component MainWindow inherits Window {
                 return accept;
             }
             root.other-key-pressed();
+
+            if event.text == Key.Escape {
+                if root.settings-open {
+                    root.close-settings();
+                    return accept;
+                }
+                if root.ctx-open {
+                    root.close-context-menu();
+                    return accept;
+                }
+                if root.fx-pop-open {
+                    root.close-fx-popover();
+                    return accept;
+                }
+                if root.clip-pop-open {
+                    root.close-clip-popover();
+                    return accept;
+                }
+            }
+
+            if root.settings-open {
+                return accept;
+            }
 
             if event.text == Key.F1 {
                 root.clean-preview-mode = !root.clean-preview-mode;
@@ -292,14 +369,11 @@ export component MainWindow inherits Window {
             reject
         }
 
-        // 100% opaque application shell (#0D0F14)
+        // 100% opaque application shell (#0D0F14); rounding & 1px border are handled natively by Win11 DWM
         Rectangle {
             width: 100%;
             height: 100%;
             background: #0D0F14;
-            border-radius: root.window-maximized ? 0px : 10px;
-            border-width: root.window-maximized ? 0px : 1px;
-            border-color: #ffffff1f;
             clip: true;
 
             // Layer 0: Full-window Static Video Preview Background
@@ -311,6 +385,7 @@ export component MainWindow inherits Window {
                 frame-image: root.frame-image;
                 has-frame: root.has-frame;
                 format-badge: root.format-badge;
+                is-ru: root.is-ru;
             }
 
             // Layer 1: Transparent Infinite 2D Canvas (hidden in clean_preview_mode, 0.42 opacity during Play)
@@ -326,13 +401,14 @@ export component MainWindow inherits Window {
 
                 v-lines: root.grid-v-lines;
                 h-lines: root.grid-h-lines;
+                layer-rows: root.layer-rows;
+                header-width: 96px;
                 video-blocks: root.video-blocks;
                 fx-blocks: root.fx-blocks;
                 iframe-markers: root.iframe-markers;
                 baked-markers: root.baked-markers;
                 playhead-x: root.playhead-x;
                 playhead-frame: root.playhead-frame;
-                origin-y: root.origin-y;
                 snap-line-visible: root.snap-line-visible;
                 snap-line-x: root.snap-line-x;
                 hover-trim-edge: root.hover-trim-edge;
@@ -346,6 +422,23 @@ export component MainWindow inherits Window {
                 canvas-double-click(sx, sy) => { root.canvas-double-click(sx, sy); root-focus.focus(); }
                 open-context-menu(sx, sy) => { root.open-context-menu(sx, sy); root-focus.focus(); }
                 viewport-resized(w, h) => { root.viewport-resized(w, h); }
+            }
+
+            // Layer 1b: Premiere Pro-style Track Headers sidebar (hidden in clean_preview_mode, 0.65 opacity during Play)
+            TrackHeaders {
+                visible: !root.clean-preview-mode;
+                opacity: root.is-playing ? 0.65 : 1.0;
+                animate opacity { duration: 160ms; }
+
+                x: 0;
+                y: 42px;
+                height: parent.height - 42px;
+                top-offset: 42px;
+                rows: root.layer-rows;
+
+                toggle-locked(layer) => { root.toggle-layer-locked(layer); root-focus.focus(); }
+                toggle-hidden(layer) => { root.toggle-layer-hidden(layer); root-focus.focus(); }
+                toggle-muted(layer) => { root.toggle-layer-muted(layer); root-focus.focus(); }
             }
 
             // Layer 2: Floating FX Inspector Popover
@@ -365,6 +458,7 @@ export component MainWindow inherits Window {
                 donor-label: root.fx-pop-donor-label;
                 fade-in-frames: root.fx-pop-fade-in;
                 fade-out-frames: root.fx-pop-fade-out;
+                is-ru: root.is-ru;
 
                 close => { root.close-fx-popover(); root-focus.focus(); }
                 toggle-enabled => { root.toggle-selected-enabled(); root-focus.focus(); }
@@ -383,6 +477,7 @@ export component MainWindow inherits Window {
                 clip-title: root.clip-pop-title;
                 reversed: root.clip-pop-reversed;
                 speed: root.clip-pop-speed;
+                is-ru: root.is-ru;
 
                 close => { root.close-clip-popover(); root-focus.focus(); }
                 toggle-reverse => { root.toggle-clip-reverse(); root-focus.focus(); }
@@ -397,10 +492,10 @@ export component MainWindow inherits Window {
                 has-target: root.ctx-has-target;
                 target-is-fx: root.ctx-target-is-fx;
                 has-baked-at-playhead: root.has-baked-at-playhead;
+                is-ru: root.is-ru;
 
                 close => { root.close-context-menu(); root-focus.focus(); }
                 import-video => { root.import-video(); root-focus.focus(); }
-                paste-video => { root.paste-video(); root-focus.focus(); }
                 add-fx(kind) => { root.add-fx-from-menu(kind); root-focus.focus(); }
                 bake-current-frame => { root.bake-current-frame(); root-focus.focus(); }
                 delete-baked-frame => { root.delete-baked-frame(); root-focus.focus(); }
@@ -425,6 +520,8 @@ export component MainWindow inherits Window {
                 is-playing: root.is-playing;
                 loop-enabled: root.loop-enabled;
                 show-motion-vectors: root.show-motion-vectors;
+                show-frame-badge: root.show-frame-badge;
+                is-ru: root.is-ru;
                 timecode: root.timecode;
                 vop-badge: root.vop-badge;
                 is-prerendering: root.is-prerendering;
@@ -456,10 +553,17 @@ export component MainWindow inherits Window {
                 low-ram-warning: root.low-ram-warning;
                 exporting: root.exporting;
                 export-status: root.export-status;
+                media-loading: root.media-loading;
+                media-load-progress: root.media-load-progress;
+                media-load-label: root.media-load-label;
+                media-load-large-warning: root.media-load-large-warning;
                 topbar-notice: root.topbar-notice;
                 recent-projects: root.recent-projects;
                 app-version: root.app-version;
                 is-maximized: root.window-maximized;
+                is-ru: root.is-ru;
+                update-available: root.settings-update-available;
+                update-latest-version: root.settings-update-latest-version;
 
                 request-window-drag => { root.request-window-drag(); }
                 minimize-window => { root.minimize-window(); }
@@ -474,11 +578,57 @@ export component MainWindow inherits Window {
                 save-project => { root.save-project(); root-focus.focus(); }
                 save-project-as => { root.save-project-as(); root-focus.focus(); }
                 import-video => { root.import-video(); root-focus.focus(); }
-                paste-video => { root.paste-video(); root-focus.focus(); }
                 export-mp4 => { root.export-mp4(); root-focus.focus(); }
                 undo => { root.undo(); root-focus.focus(); }
                 redo => { root.redo(); root-focus.focus(); }
-                reset-zoom => { root.reset-zoom(); root-focus.focus(); }
+                open-settings => { root.open-settings(); root-focus.focus(); }
+                open-update-release => { root.settings-open-update-release(); root-focus.focus(); }
+            }
+
+            // Layer 6: Centered frosted Settings Modal
+            SettingsModal {
+                open: root.settings-open;
+                is-ru: root.is-ru;
+                app-version: root.app-version;
+                language-index: root.settings-language-index;
+                projects-dir: root.settings-projects-dir;
+                autosave-enabled: root.settings-autosave-enabled;
+                autosave-interval-secs: root.settings-autosave-interval-secs;
+                startup-behavior-index: root.settings-startup-behavior-index;
+                default-preview-quality-index: root.settings-default-preview-quality-index;
+                ram-cache-index: root.settings-ram-cache-index;
+                disk-cache-size-label: root.settings-disk-cache-size-label;
+                show-frame-badge: root.show-frame-badge;
+                ffmpeg-path-display: root.settings-ffmpeg-path-display;
+                ffprobe-path-display: root.settings-ffprobe-path-display;
+                preferred-encoder-index: root.settings-preferred-encoder-index;
+                export-dir-mode-index: root.settings-export-dir-mode-index;
+                export-custom-dir-display: root.settings-export-custom-dir-display;
+                update-checking: root.settings-update-checking;
+                update-status: root.settings-update-status;
+                update-available: root.settings-update-available;
+
+                close => { root.close-settings(); root-focus.focus(); }
+                set-language(idx) => { root.settings-set-language(idx); }
+                pick-projects-dir => { root.settings-pick-projects-dir(); }
+                open-projects-dir => { root.settings-open-projects-dir(); }
+                toggle-autosave => { root.settings-toggle-autosave(); }
+                set-autosave-interval(s) => { root.settings-set-autosave-interval(s); }
+                set-startup-behavior(idx) => { root.settings-set-startup-behavior(idx); }
+                set-default-preview-quality(idx) => { root.settings-set-default-preview-quality(idx); }
+                set-ram-cache-index(idx) => { root.settings-set-ram-cache-index(idx); }
+                clear-disk-cache => { root.settings-clear-disk-cache(); }
+                toggle-show-frame-badge => { root.settings-toggle-show-frame-badge(); }
+                pick-ffmpeg-path => { root.settings-pick-ffmpeg-path(); }
+                reset-ffmpeg-path => { root.settings-reset-ffmpeg-path(); }
+                pick-ffprobe-path => { root.settings-pick-ffprobe-path(); }
+                reset-ffprobe-path => { root.settings-reset-ffprobe-path(); }
+                set-preferred-encoder(idx) => { root.settings-set-preferred-encoder(idx); }
+                set-export-dir-mode(idx) => { root.settings-set-export-dir-mode(idx); }
+                pick-export-custom-dir => { root.settings-pick-export-custom-dir(); }
+                open-github => { root.settings-open-github(); }
+                check-updates => { root.settings-check-updates(); }
+                open-update-release => { root.settings-open-update-release(); }
             }
         }
     }

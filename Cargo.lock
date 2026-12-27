@@ -2796,7 +2796,7 @@ dependencies = [
 
 [[package]]
 name = "moshy-core"
-version = "0.1.0"
+version = "0.2.3"
 dependencies = [
  "rodio",
  "serde",
@@ -2809,7 +2809,7 @@ dependencies = [
 
 [[package]]
 name = "moshy-ui"
-version = "0.1.0"
+version = "0.2.3"
 dependencies = [
  "moshy-core",
  "raw-window-handle",

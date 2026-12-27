@@ -237,6 +237,17 @@ impl MoshEffectClip {
     }
 }
 
+/// Per-layer control state persisted in `.moshy` projects.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LayerState {
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub muted: bool, // applies only to media layers (containing at least one VideoClip)
+}
+
 /// Root `.moshy` project document (v1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MoshyProject {
@@ -247,6 +258,8 @@ pub struct MoshyProject {
     pub effects: Vec<MoshEffectClip>,
     #[serde(default)]
     pub baked_frames: Vec<BakedIFrame>,
+    #[serde(default)]
+    pub layers: std::collections::BTreeMap<i32, LayerState>,
     pub next_id: u64,
 }
 
@@ -259,8 +272,29 @@ impl MoshyProject {
             clips: Vec::new(),
             effects: Vec::new(),
             baked_frames: Vec::new(),
+            layers: std::collections::BTreeMap::new(),
             next_id: 1,
         }
+    }
+
+    pub fn layer_state(&self, layer: i32) -> LayerState {
+        self.layers.get(&layer).cloned().unwrap_or_default()
+    }
+
+    pub fn is_layer_locked(&self, layer: i32) -> bool {
+        self.layers.get(&layer).is_some_and(|s| s.locked)
+    }
+
+    pub fn is_layer_hidden(&self, layer: i32) -> bool {
+        self.layers.get(&layer).is_some_and(|s| s.hidden)
+    }
+
+    pub fn is_layer_muted(&self, layer: i32) -> bool {
+        self.layers.get(&layer).is_some_and(|s| s.muted)
+    }
+
+    pub fn layer_has_media(&self, layer: i32) -> bool {
+        self.clips.iter().any(|c| c.layer == layer)
     }
 
     pub fn effective_target_format(&self) -> TargetFormat {
@@ -299,7 +333,11 @@ impl MoshyProject {
 
     pub fn remove_clip(&mut self, id: u64) -> Option<VideoClip> {
         let idx = self.clips.iter().position(|c| c.id == id)?;
-        Some(self.clips.remove(idx))
+        let removed = self.clips.remove(idx);
+        if self.clips.is_empty() {
+            self.target_format = None;
+        }
+        Some(removed)
     }
 
     pub fn add_effect(&mut self, mut effect: MoshEffectClip) -> u64 {
@@ -334,6 +372,18 @@ impl MoshyProject {
         clip_end.max(effect_end)
     }
 
+    /// Computes dynamic `[start, end)` bounds across all clips and effects, or `None` if empty.
+    pub fn timeline_bounds(&self) -> Option<(i64, i64)> {
+        let mut intervals: Vec<(i64, i64)> = Vec::with_capacity(self.clips.len() + self.effects.len());
+        for c in &self.clips {
+            intervals.push((c.timeline_start_frame as i64, c.timeline_end_frame() as i64));
+        }
+        for e in &self.effects {
+            intervals.push((e.start_frame as i64, e.end_frame() as i64));
+        }
+        compute_timeline_bounds(&intervals)
+    }
+
     pub fn effects_at_frame(&self, frame: u64) -> Vec<&MoshEffectClip> {
         self.effects
             .iter()
@@ -364,6 +414,18 @@ impl MoshyProject {
         project.validate()?;
         Ok(project)
     }
+}
+
+/// Computes `[min_start, max_end)` over a slice of frame intervals, returning `None` if empty.
+pub fn compute_timeline_bounds(intervals: &[(i64, i64)]) -> Option<(i64, i64)> {
+    let &(first_s, first_e) = intervals.first()?;
+    let mut min_s = first_s;
+    let mut max_e = first_e;
+    for &(s, e) in &intervals[1..] {
+        min_s = min_s.min(s);
+        max_e = max_e.max(e);
+    }
+    Some((min_s, max_e))
 }
 
 /// Generic bounded Undo/Redo stack for project snapshots.
@@ -524,5 +586,184 @@ mod tests {
         stack.push(current.clone());
         current.name = "v2_branch".into();
         assert!(!stack.can_redo());
+    }
+
+    #[test]
+    fn legacy_project_without_layers_deserializes_with_defaults() {
+        let json = r#"{
+            "version": 1,
+            "name": "Legacy",
+            "target_format": { "width": 1280, "height": 720, "fps_num": 30, "fps_den": 1 },
+            "clips": [],
+            "effects": [],
+            "next_id": 1
+        }"#;
+        let mut proj: MoshyProject = serde_json::from_str(json).unwrap();
+        assert!(proj.layers.is_empty());
+        assert_eq!(proj.layer_state(0), LayerState::default());
+        assert!(!proj.is_layer_locked(0));
+        assert!(!proj.is_layer_hidden(0));
+        assert!(!proj.is_layer_muted(0));
+        assert!(!proj.layer_has_media(0));
+
+        proj.add_clip(VideoClip {
+            id: 0,
+            name: "c".into(),
+            source_path: PathBuf::from("c.mp4"),
+            proxy_avi_path: None,
+            full_avi_path: None,
+            timeline_start_frame: 0,
+            source_in_frame: 0,
+            duration_frames: 10,
+            width: 1280,
+            height: 720,
+            fps_num: 30,
+            fps_den: 1,
+            proxy_width: 640,
+            proxy_height: 360,
+            layer: 2,
+            drop_leading_iframe: false,
+            audio_wav_path: None,
+            hidden: false,
+            reversed: false,
+            speed: 1.0,
+            retimed_proxy_avi_path: None,
+        });
+        assert!(proj.layer_has_media(2));
+        assert!(!proj.layer_has_media(0));
+    }
+
+    #[test]
+    fn timeline_bounds_handles_empty_shifted_and_negative_ranges() {
+        assert_eq!(compute_timeline_bounds(&[]), None);
+        assert_eq!(compute_timeline_bounds(&[(50, 120)]), Some((50, 120)));
+        assert_eq!(compute_timeline_bounds(&[(-30, 40)]), Some((-30, 40)));
+        assert_eq!(
+            compute_timeline_bounds(&[(50, 120), (-30, 40), (10, 200)]),
+            Some((-30, 200))
+        );
+
+        let mut proj = MoshyProject::new("bounds", Some(TargetFormat::p720_30()));
+        assert_eq!(proj.timeline_bounds(), None);
+        proj.add_clip(VideoClip {
+            id: 0,
+            name: "shifted".into(),
+            source_path: PathBuf::from("s.mp4"),
+            proxy_avi_path: None,
+            full_avi_path: None,
+            timeline_start_frame: 50,
+            source_in_frame: 0,
+            duration_frames: 70,
+            width: 1280,
+            height: 720,
+            fps_num: 30,
+            fps_den: 1,
+            proxy_width: 640,
+            proxy_height: 360,
+            layer: 0,
+            drop_leading_iframe: false,
+            audio_wav_path: None,
+            hidden: false,
+            reversed: false,
+            speed: 1.0,
+            retimed_proxy_avi_path: None,
+        });
+        assert_eq!(proj.timeline_bounds(), Some((50, 120)));
+    }
+
+    #[test]
+    fn remove_last_clip_resets_target_format_and_undo_restores_it() {
+        let mut proj = MoshyProject::new("reset_fmt", None);
+        let mut undo = UndoStack::new(10);
+        assert_eq!(proj.target_format, None);
+
+        let c1 = proj.add_clip(VideoClip {
+            id: 0,
+            name: "first.mp4".into(),
+            source_path: PathBuf::from("first.mp4"),
+            proxy_avi_path: None,
+            full_avi_path: None,
+            timeline_start_frame: 0,
+            source_in_frame: 0,
+            duration_frames: 30,
+            width: 1920,
+            height: 1080,
+            fps_num: 60,
+            fps_den: 1,
+            proxy_width: 960,
+            proxy_height: 544,
+            layer: 0,
+            drop_leading_iframe: false,
+            audio_wav_path: None,
+            hidden: false,
+            reversed: false,
+            speed: 1.0,
+            retimed_proxy_avi_path: None,
+        });
+        assert_eq!(proj.target_format, Some(TargetFormat::p1080_60()));
+
+        let c2 = proj.add_clip(VideoClip {
+            id: 0,
+            name: "second.mp4".into(),
+            source_path: PathBuf::from("second.mp4"),
+            proxy_avi_path: None,
+            full_avi_path: None,
+            timeline_start_frame: 30,
+            source_in_frame: 0,
+            duration_frames: 30,
+            width: 1280,
+            height: 720,
+            fps_num: 30,
+            fps_den: 1,
+            proxy_width: 640,
+            proxy_height: 360,
+            layer: 0,
+            drop_leading_iframe: false,
+            audio_wav_path: None,
+            hidden: false,
+            reversed: false,
+            speed: 1.0,
+            retimed_proxy_avi_path: None,
+        });
+        // Deleting one of two clips keeps target_format locked
+        proj.remove_clip(c1);
+        assert_eq!(proj.target_format, Some(TargetFormat::p1080_60()));
+
+        // Deleting the last clip resets target_format to None
+        undo.push(proj.clone());
+        proj.remove_clip(c2);
+        assert!(proj.clips.is_empty());
+        assert_eq!(proj.target_format, None);
+
+        // Undo restores both the clip and previous target_format
+        let restored = undo.undo(proj.clone()).expect("undo snapshot");
+        assert_eq!(restored.clips.len(), 1);
+        assert_eq!(restored.target_format, Some(TargetFormat::p1080_60()));
+
+        // Removing again and adding a new clip adopts the new clip's format
+        proj.add_clip(VideoClip {
+            id: 0,
+            name: "third.mp4".into(),
+            source_path: PathBuf::from("third.mp4"),
+            proxy_avi_path: None,
+            full_avi_path: None,
+            timeline_start_frame: 0,
+            source_in_frame: 0,
+            duration_frames: 24,
+            width: 1280,
+            height: 720,
+            fps_num: 24,
+            fps_den: 1,
+            proxy_width: 640,
+            proxy_height: 360,
+            layer: 0,
+            drop_leading_iframe: false,
+            audio_wav_path: None,
+            hidden: false,
+            reversed: false,
+            speed: 1.0,
+            retimed_proxy_avi_path: None,
+        });
+        assert_eq!(proj.target_format, Some(TargetFormat::new(1280, 720, 24, 1)));
     }
 }

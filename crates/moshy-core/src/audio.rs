@@ -156,7 +156,7 @@ pub fn render_timeline_audio_wav(project: &MoshyProject, out_wav: &Path) -> Resu
 
     let mut loaded: Vec<(&crate::project::VideoClip, Vec<i16>)> = Vec::new();
     for clip in &project.clips {
-        if clip.hidden {
+        if clip.hidden || project.is_layer_hidden(clip.layer) || project.is_layer_muted(clip.layer) {
             continue;
         }
         if let Some(ref wav_path) = clip.audio_wav_path {
@@ -368,7 +368,7 @@ impl AudioEngine {
         let tf = project.effective_target_format();
         let mut entries = Vec::new();
         for clip in &project.clips {
-            if clip.hidden {
+            if clip.hidden || project.is_layer_hidden(clip.layer) || project.is_layer_muted(clip.layer) {
                 continue;
             }
             let Some(ref wav_path) = clip.audio_wav_path else {
@@ -445,5 +445,79 @@ impl AudioEngine {
 impl Default for AudioEngine {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::{LayerState, TargetFormat, VideoClip};
+
+    #[test]
+    fn hidden_and_muted_layers_are_excluded_from_audio_mix_and_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav_path = dir.path().join("tone.wav");
+        let out_wav = dir.path().join("mix.wav");
+        // 1000 stereo samples of non-zero signal
+        let samples = vec![10_000i16; 2000];
+        write_wav_pcm_i16(&wav_path, &samples).unwrap();
+
+        let mut proj = MoshyProject::new("audio_layers", Some(TargetFormat::p720_30()));
+        proj.add_clip(VideoClip {
+            id: 0,
+            name: "clip".into(),
+            source_path: PathBuf::from("clip.mp4"),
+            proxy_avi_path: None,
+            full_avi_path: None,
+            timeline_start_frame: 0,
+            source_in_frame: 0,
+            duration_frames: 10,
+            width: 1280,
+            height: 720,
+            fps_num: 30,
+            fps_den: 1,
+            proxy_width: 640,
+            proxy_height: 360,
+            layer: 2,
+            drop_leading_iframe: false,
+            audio_wav_path: Some(wav_path),
+            hidden: false,
+            reversed: false,
+            speed: 1.0,
+            retimed_proxy_avi_path: None,
+        });
+
+        let mut engine = AudioEngine::new();
+
+        // Visible & unmuted -> audible
+        assert!(render_timeline_audio_wav(&proj, &out_wav).unwrap());
+        engine.sync_project(&proj);
+        assert_eq!(engine.timeline.read().unwrap().clips.len(), 1);
+
+        // Hidden layer -> silent
+        proj.layers.insert(
+            2,
+            LayerState {
+                locked: false,
+                hidden: true,
+                muted: false,
+            },
+        );
+        assert!(!render_timeline_audio_wav(&proj, &out_wav).unwrap());
+        engine.sync_project(&proj);
+        assert!(engine.timeline.read().unwrap().clips.is_empty());
+
+        // Visible but muted media layer -> silent
+        proj.layers.insert(
+            2,
+            LayerState {
+                locked: false,
+                hidden: false,
+                muted: true,
+            },
+        );
+        assert!(!render_timeline_audio_wav(&proj, &out_wav).unwrap());
+        engine.sync_project(&proj);
+        assert!(engine.timeline.read().unwrap().clips.is_empty());
     }
 }

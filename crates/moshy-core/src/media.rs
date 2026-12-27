@@ -32,7 +32,7 @@ impl MediaMetadata {
 }
 
 /// Preview proxy resolution quality presets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum PreviewQuality {
     Div8,
     Div4,
@@ -352,6 +352,43 @@ pub fn build_transcode_args(
     args
 }
 
+/// Parses a single line from `ffmpeg -progress pipe:1` (`out_time_us=...` or `out_time_ms=...`)
+/// into a normalized progress fraction in `0.0..=0.99`.
+pub fn parse_ffmpeg_progress_line(line: &str, duration_secs: f64) -> Option<f32> {
+    if duration_secs <= 0.0 || !duration_secs.is_finite() {
+        return None;
+    }
+    let trimmed = line.trim();
+    let raw = trimmed
+        .strip_prefix("out_time_us=")
+        .or_else(|| trimmed.strip_prefix("out_time_ms="))?;
+    let micros: i64 = raw.trim().parse().ok()?;
+    if micros < 0 {
+        return None;
+    }
+    let out_secs = (micros as f64) / 1_000_000.0;
+    Some((out_secs / duration_secs).clamp(0.0, 0.99) as f32)
+}
+
+/// Estimates whether importing a media file is likely to take more than ~2 minutes on CPU.
+pub fn is_large_media_import(
+    duration_secs: f64,
+    width: u32,
+    height: u32,
+    file_size_bytes: u64,
+) -> bool {
+    const MAX_NORMAL_DURATION_SECS: f64 = 300.0;
+    const MAX_NORMAL_FILE_BYTES: u64 = 500 * 1024 * 1024;
+    const MAX_NORMAL_ETA_SECS: f64 = 120.0;
+
+    if duration_secs > MAX_NORMAL_DURATION_SECS || file_size_bytes > MAX_NORMAL_FILE_BYTES {
+        return true;
+    }
+    let px_scale = ((width as f64 * height as f64) / (1280.0 * 720.0)).max(0.5);
+    let estimated_secs = duration_secs * px_scale * 0.35;
+    estimated_secs > MAX_NORMAL_ETA_SECS
+}
+
 /// Transcodes a source media file 1:1 into an MPEG-4 Part 2 AVI (no B-frames) using external `ffmpeg`.
 pub fn transcode_to_avi(
     input: &Path,
@@ -361,6 +398,70 @@ pub fn transcode_to_avi(
     let args = build_transcode_args(input, output, profile);
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
     run_command_capture("ffmpeg", &arg_refs)?;
+    Ok(())
+}
+
+/// Transcodes a source media file into an MPEG-4 Part 2 AVI while reporting throttled progress
+/// (`0.0..=0.99`) parsed from `ffmpeg -progress pipe:1 -nostats`.
+pub fn transcode_to_avi_with_progress<F>(
+    input: &Path,
+    output: &Path,
+    profile: &TranscodeProfile,
+    duration_secs: f64,
+    mut on_progress: F,
+) -> Result<()>
+where
+    F: FnMut(f32),
+{
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use crate::process::{resolve_ffmpeg_bin, ChildGuard};
+
+    let mut args = build_transcode_args(input, output, profile);
+    // Insert -progress pipe:1 -nostats before output path so ffmpeg emits machine-readable progress.
+    let insert_at = args.len().saturating_sub(1);
+    args.insert(insert_at, "-progress".to_string());
+    args.insert(insert_at + 1, "pipe:1".to_string());
+    args.insert(insert_at + 2, "-nostats".to_string());
+
+    let ffmpeg_bin = resolve_ffmpeg_bin();
+    let mut cmd = Command::new(&ffmpeg_bin);
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+
+    let mut guard = ChildGuard::spawn(cmd)?;
+    let stdout = guard.as_mut().and_then(|c| c.stdout.take());
+
+    if let Some(stdout) = stdout {
+        let reader = BufReader::new(stdout);
+        let mut last_pct: f32 = -1.0;
+        let mut last_emit = Instant::now() - Duration::from_millis(100);
+        for line in reader.lines().map_while(|l| l.ok()) {
+            if let Some(pct) = parse_ffmpeg_progress_line(&line, duration_secs) {
+                let now = Instant::now();
+                if (pct - last_pct).abs() >= 0.005
+                    || now.duration_since(last_emit) >= Duration::from_millis(50)
+                {
+                    last_pct = pct;
+                    last_emit = now;
+                    on_progress(pct);
+                }
+            }
+        }
+    }
+
+    let status = guard.wait()?;
+    if !status.success() {
+        return Err(MoshyError::ProcessFailed {
+            program: "ffmpeg".to_string(),
+            code: status.code(),
+            stderr: "transcode_to_avi_with_progress failed".to_string(),
+        });
+    }
     Ok(())
 }
 
@@ -537,5 +638,24 @@ mod tests {
         );
         assert!(full_args.windows(2).any(|w| w == ["-bf", "0"]));
         assert!(full_args.windows(2).any(|w| w == ["-r", "30/1"]));
+    }
+
+    #[test]
+    fn parse_ffmpeg_progress_and_large_import_heuristic_work() {
+        assert_eq!(parse_ffmpeg_progress_line("out_time_us=5000000", 10.0), Some(0.5));
+        assert_eq!(parse_ffmpeg_progress_line("out_time_ms=2500000", 10.0), Some(0.25));
+        assert_eq!(parse_ffmpeg_progress_line("out_time_us=15000000", 10.0), Some(0.99));
+        assert_eq!(parse_ffmpeg_progress_line("out_time_us=N/A", 10.0), None);
+        assert_eq!(parse_ffmpeg_progress_line("out_time_us=-100", 10.0), None);
+        assert_eq!(parse_ffmpeg_progress_line("out_time_us=1000000", 0.0), None);
+
+        // Short 720p small file -> normal
+        assert!(!is_large_media_import(15.0, 1280, 720, 20 * 1024 * 1024));
+        // Duration > 300s -> large
+        assert!(is_large_media_import(320.0, 1280, 720, 50 * 1024 * 1024));
+        // File > 500 MB -> large
+        assert!(is_large_media_import(10.0, 1280, 720, 600 * 1024 * 1024));
+        // Long 1080p ETA > 120s (200 * 2.25 * 0.35 = 157.5s) -> large
+        assert!(is_large_media_import(200.0, 1920, 1080, 100 * 1024 * 1024));
     }
 }

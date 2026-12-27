@@ -114,7 +114,40 @@ pub fn resolve_tool_binary(
     PathBuf::from(tool_name)
 }
 
+use std::sync::{OnceLock, RwLock};
+
+fn ffmpeg_override() -> &'static RwLock<Option<PathBuf>> {
+    static LOCK: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
+    LOCK.get_or_init(|| RwLock::new(None))
+}
+
+fn ffprobe_override() -> &'static RwLock<Option<PathBuf>> {
+    static LOCK: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
+    LOCK.get_or_init(|| RwLock::new(None))
+}
+
+/// Sets or clears a user-configured override path for `ffmpeg`.
+pub fn set_ffmpeg_override(path: Option<PathBuf>) {
+    if let Ok(mut guard) = ffmpeg_override().write() {
+        *guard = path;
+    }
+}
+
+/// Sets or clears a user-configured override path for `ffprobe`.
+pub fn set_ffprobe_override(path: Option<PathBuf>) {
+    if let Ok(mut guard) = ffprobe_override().write() {
+        *guard = path;
+    }
+}
+
 pub fn resolve_ffmpeg_bin() -> String {
+    if let Ok(guard) = ffmpeg_override().read() {
+        if let Some(ref p) = *guard {
+            if !p.as_os_str().is_empty() && p.is_file() {
+                return p.to_string_lossy().into_owned();
+            }
+        }
+    }
     let exe_path = std::env::current_exe().ok();
     let exe_dir = exe_path.as_deref().and_then(|p| p.parent());
     let app_dir = resolve_app_base_dir();
@@ -124,6 +157,13 @@ pub fn resolve_ffmpeg_bin() -> String {
 }
 
 pub fn resolve_ffprobe_bin() -> String {
+    if let Ok(guard) = ffprobe_override().read() {
+        if let Some(ref p) = *guard {
+            if !p.as_os_str().is_empty() && p.is_file() {
+                return p.to_string_lossy().into_owned();
+            }
+        }
+    }
     let exe_path = std::env::current_exe().ok();
     let exe_dir = exe_path.as_deref().and_then(|p| p.parent());
     let app_dir = resolve_app_base_dir();

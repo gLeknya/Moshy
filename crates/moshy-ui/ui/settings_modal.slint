@@ -1,0 +1,805 @@
+import { MoshyIcons, StrokeIcon } from "icons.slint";
+
+component NavTabItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 7px;
+    background: root.active ? #3b82f630 : (ta.has-hover ? #ffffff10 : transparent);
+    border-width: root.active ? 1px : 0px;
+    border-color: root.active ? #3b82f680 : transparent;
+
+    Text {
+        x: 12px;
+        width: parent.width - 24px;
+        height: 100%;
+        text: root.label;
+        color: root.active ? #ffffff : (ta.has-hover ? #e2e8f0 : #9ca3af);
+        font-size: 12px;
+        font-weight: root.active ? 600 : 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component SegOption inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 28px;
+    horizontal-stretch: 1;
+    border-radius: 6px;
+    background: root.active ? #3b82f644 : (ta.has-hover ? #ffffff16 : #ffffff0a);
+    border-width: 1px;
+    border-color: root.active ? #3b82f6aa : #ffffff18;
+
+    Text {
+        text: root.label;
+        color: root.active ? #ffffff : #cbd5e1;
+        font-size: 11px;
+        font-weight: root.active ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> danger: false;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 28px;
+    width: max(74px, lbl.preferred-width + 20px);
+    horizontal-stretch: 0;
+    border-radius: 6px;
+    opacity: root.enabled ? 1.0 : 0.55;
+    background: !root.enabled ? #ffffff0a : (
+        root.danger ? (ta.has-hover ? #ef444455 : #ef444430) : (
+        root.primary ? (ta.has-hover ? #2563eb : #3b82f6) : (
+        ta.has-hover ? #ffffff1e : #ffffff10)));
+    border-width: 1px;
+    border-color: root.danger ? #ef444488 : (root.primary ? #60a5fa88 : #ffffff20);
+
+    lbl := Text {
+        text: root.label;
+        color: root.danger ? #fecaca : #ffffff;
+        font-size: 11px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+component SwitchRow inherits Rectangle {
+    in property <string> label;
+    in property <string> hint: "";
+    in property <bool> checked: false;
+    in property <bool> is-ru: true;
+    callback toggled();
+
+    height: root.hint == "" ? 34px : 44px;
+    background: transparent;
+
+    HorizontalLayout {
+        alignment: space-between;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.label;
+                color: #f3f4f6;
+                font-size: 12px;
+                font-weight: 500;
+            }
+            if root.hint != "" : Text {
+                text: root.hint;
+                color: #6b7280;
+                font-size: 10px;
+                overflow: elide;
+            }
+        }
+
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 56px;
+            height: 26px;
+            horizontal-stretch: 0;
+            border-radius: 13px;
+            background: root.checked ? #3b82f644 : #ffffff0e;
+            border-width: 1px;
+            border-color: root.checked ? #3b82f6aa : #ffffff1f;
+
+            Text {
+                text: root.checked ? (root.is-ru ? "ВКЛ" : "ON") : (root.is-ru ? "ВЫКЛ" : "OFF");
+                color: root.checked ? #93c5fd : #9ca3af;
+                font-size: 10px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggled(); }
+            }
+        }
+    }
+}
+
+component SectionLabel inherits Text {
+    color: #93c5fd;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+component PathDisplayBox inherits Rectangle {
+    in property <string> value;
+
+    height: 30px;
+    horizontal-stretch: 1;
+    border-radius: 6px;
+    background: #0d0f14aa;
+    border-width: 1px;
+    border-color: #ffffff18;
+
+    Text {
+        x: 10px;
+        width: parent.width - 20px;
+        height: 100%;
+        text: root.value;
+        color: #cbd5e1;
+        font-size: 11px;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+}
+
+export component SettingsModal inherits Rectangle {
+    in property <bool> open: false;
+    in property <bool> is-ru: true;
+    in property <string> app-version: "Moshy v0.1.0";
+
+    // General
+    in property <int> language-index: 0;
+    in property <string> projects-dir: "";
+    in property <bool> autosave-enabled: true;
+    in property <int> autosave-interval-secs: 45;
+    in property <int> startup-behavior-index: 0;
+
+    // Preview & Cache
+    in property <int> default-preview-quality-index: 2;
+    in property <int> ram-cache-index: 1;
+    in property <string> disk-cache-size-label: "0.0 MB";
+    in property <bool> show-frame-badge: true;
+
+    // Media & Export
+    in property <string> ffmpeg-path-display: "";
+    in property <string> ffprobe-path-display: "";
+    in property <int> preferred-encoder-index: 0;
+    in property <int> export-dir-mode-index: 0;
+    in property <string> export-custom-dir-display: "";
+
+    // About & Updates
+    in property <bool> update-checking: false;
+    in property <string> update-status: "";
+    in property <bool> update-available: false;
+
+    in-out property <int> active-tab: 0;
+
+    callback close();
+    callback set-language(int);
+    callback pick-projects-dir();
+    callback open-projects-dir();
+    callback toggle-autosave();
+    callback set-autosave-interval(int);
+    callback set-startup-behavior(int);
+
+    callback set-default-preview-quality(int);
+    callback set-ram-cache-index(int);
+    callback clear-disk-cache();
+    callback toggle-show-frame-badge();
+
+    callback pick-ffmpeg-path();
+    callback reset-ffmpeg-path();
+    callback pick-ffprobe-path();
+    callback reset-ffprobe-path();
+    callback set-preferred-encoder(int);
+    callback set-export-dir-mode(int);
+    callback pick-export-custom-dir();
+
+    callback open-github();
+    callback check-updates();
+    callback open-update-release();
+
+    visible: root.open;
+    width: 100%;
+    height: 100%;
+    background: #00000090;
+
+    // Backdrop click closes modal
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.close(); }
+    }
+
+    // Centered frosted card
+    Rectangle {
+        width: min(760px, parent.width - 48px);
+        height: min(500px, parent.height - 64px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 14px;
+        background: #141720E8;
+        backdrop-blur: 24px;
+        border-width: 1px;
+        border-color: #FFFFFF26;
+        clip: true;
+
+        // Absorb clicks inside dialog
+        TouchArea {}
+
+        HorizontalLayout {
+            width: 100%;
+            height: 100%;
+
+            // Left Navigation Column
+            Rectangle {
+                width: 204px;
+                horizontal-stretch: 0;
+                background: #0F1219B8;
+
+                Rectangle {
+                    x: parent.width - 1px;
+                    y: 0;
+                    width: 1px;
+                    height: 100%;
+                    background: #FFFFFF14;
+                }
+
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 6px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        padding-bottom: 10px;
+                        StrokeIcon {
+                            y: (parent.height - self.height) / 2;
+                            width: 16px;
+                            height: 16px;
+                            commands: MoshyIcons.settings;
+                            stroke: #93c5fd;
+                        }
+                        Text {
+                            text: root.is-ru ? "Настройки" : "Settings";
+                            color: #f9fafb;
+                            font-size: 14px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    NavTabItem {
+                        label: root.is-ru ? "Основные" : "General";
+                        active: root.active-tab == 0;
+                        clicked => { root.active-tab = 0; }
+                    }
+                    NavTabItem {
+                        label: root.is-ru ? "Предпросмотр и кэш" : "Preview & Cache";
+                        active: root.active-tab == 1;
+                        clicked => { root.active-tab = 1; }
+                    }
+                    NavTabItem {
+                        label: root.is-ru ? "Экспорт и FFmpeg" : "Media & Export";
+                        active: root.active-tab == 2;
+                        clicked => { root.active-tab = 2; }
+                    }
+                    NavTabItem {
+                        label: root.is-ru ? "О программе" : "About";
+                        active: root.active-tab == 3;
+                        clicked => { root.active-tab = 3; }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    Text {
+                        text: root.app-version;
+                        color: #6b7280;
+                        font-size: 10px;
+                    }
+                }
+            }
+
+            // Right Content Area (Rectangle guarantees close button stays pinned to top-right on all tabs)
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 100%;
+                background: transparent;
+
+                Text {
+                    x: 20px;
+                    y: 16px;
+                    width: parent.width - 72px;
+                    height: 28px;
+                    text: root.active-tab == 0 ? (root.is-ru ? "Основные" : "General") : (
+                          root.active-tab == 1 ? (root.is-ru ? "Предпросмотр и кэш" : "Preview & Cache") : (
+                          root.active-tab == 2 ? (root.is-ru ? "Экспорт и FFmpeg" : "Media & Export") : (
+                          root.is-ru ? "О программе и обновления" : "About & Updates")));
+                    color: #f9fafb;
+                    font-size: 15px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Rectangle {
+                    x: parent.width - self.width - 16px;
+                    y: 16px;
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 6px;
+                    background: close-ta.has-hover ? #ffffff1e : transparent;
+                    StrokeIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 14px;
+                        height: 14px;
+                        commands: MoshyIcons.close;
+                        stroke: close-ta.has-hover ? #FFFFFF : #E2E8F0;
+                    }
+                    close-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.close(); }
+                    }
+                }
+
+                Rectangle {
+                    x: 20px;
+                    y: 56px;
+                    width: parent.width - 40px;
+                    height: 1px;
+                    background: #FFFFFF14;
+                }
+
+                VerticalLayout {
+                    x: 20px;
+                    y: 70px;
+                    width: parent.width - 40px;
+                    height: parent.height - 90px;
+                    spacing: 14px;
+                    alignment: start;
+
+                // TAB 0: General
+                if root.active-tab == 0 : VerticalLayout {
+                    spacing: 14px;
+                    alignment: start;
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        SectionLabel { text: root.is-ru ? "Язык интерфейса" : "Interface Language"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            SegOption {
+                                label: "Русский";
+                                active: root.language-index == 0;
+                                clicked => { root.set-language(0); }
+                            }
+                            SegOption {
+                                label: "English";
+                                active: root.language-index == 1;
+                                clicked => { root.set-language(1); }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        SectionLabel { text: root.is-ru ? "Папка проектов по умолчанию" : "Default Projects Folder"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PathDisplayBox { value: root.projects-dir; }
+                            ActionButton {
+                                label: root.is-ru ? "Изменить" : "Change";
+                                clicked => { root.pick-projects-dir(); }
+                            }
+                            ActionButton {
+                                label: root.is-ru ? "Открыть" : "Open";
+                                clicked => { root.open-projects-dir(); }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: #FFFFFF10; }
+
+                    SwitchRow {
+                        label: root.is-ru ? "Автосохранение" : "Autosave";
+                        hint: root.is-ru ? "Только для уже сохранённых проектов .moshy" : "Applies only to already saved .moshy projects";
+                        checked: root.autosave-enabled;
+                        is-ru: root.is-ru;
+                        toggled => { root.toggle-autosave(); }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: root.is-ru ? "Интервал автосохранения (сек)" : "Autosave Interval (sec)";
+                            color: #cbd5e1;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ActionButton {
+                                label: "-15";
+                                width: 42px;
+                                enabled: root.autosave-enabled;
+                                clicked => { root.set-autosave-interval(max(15, root.autosave-interval-secs - 15)); }
+                            }
+                            Rectangle {
+                                width: 52px;
+                                height: 28px;
+                                border-radius: 6px;
+                                background: #0d0f14aa;
+                                border-width: 1px;
+                                border-color: #ffffff18;
+                                Text {
+                                    text: root.autosave-interval-secs + (root.is-ru ? " с" : " s");
+                                    color: #f3f4f6;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            ActionButton {
+                                label: "+15";
+                                width: 42px;
+                                enabled: root.autosave-enabled;
+                                clicked => { root.set-autosave-interval(min(600, root.autosave-interval-secs + 15)); }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: #FFFFFF10; }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        SectionLabel { text: root.is-ru ? "Поведение при запуске" : "Startup Behavior"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            SegOption {
+                                label: root.is-ru ? "Пустой проект" : "Empty Project";
+                                active: root.startup-behavior-index == 0;
+                                clicked => { root.set-startup-behavior(0); }
+                            }
+                            SegOption {
+                                label: root.is-ru ? "Открывать последний проект" : "Open Last Project";
+                                active: root.startup-behavior-index == 1;
+                                clicked => { root.set-startup-behavior(1); }
+                            }
+                        }
+                    }
+                }
+
+                // TAB 1: Preview & Cache
+                if root.active-tab == 1 : VerticalLayout {
+                    spacing: 14px;
+                    alignment: start;
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        SectionLabel { text: root.is-ru ? "Качество предпросмотра по умолчанию" : "Default Preview Quality"; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            SegOption {
+                                label: "8x";
+                                active: root.default-preview-quality-index == 0;
+                                clicked => { root.set-default-preview-quality(0); }
+                            }
+                            SegOption {
+                                label: "4x";
+                                active: root.default-preview-quality-index == 1;
+                                clicked => { root.set-default-preview-quality(1); }
+                            }
+                            SegOption {
+                                label: "2x";
+                                active: root.default-preview-quality-index == 2;
+                                clicked => { root.set-default-preview-quality(2); }
+                            }
+                            SegOption {
+                                label: root.is-ru ? "Без потери" : "Lossless";
+                                active: root.default-preview-quality-index == 3;
+                                clicked => { root.set-default-preview-quality(3); }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        SectionLabel { text: root.is-ru ? "Лимит RAM-кэша YUV" : "YUV RAM Cache Limit"; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            SegOption {
+                                label: root.is-ru ? "128 МБ" : "128 MB";
+                                active: root.ram-cache-index == 0;
+                                clicked => { root.set-ram-cache-index(0); }
+                            }
+                            SegOption {
+                                label: root.is-ru ? "256 МБ" : "256 MB";
+                                active: root.ram-cache-index == 1;
+                                clicked => { root.set-ram-cache-index(1); }
+                            }
+                            SegOption {
+                                label: root.is-ru ? "512 МБ" : "512 MB";
+                                active: root.ram-cache-index == 2;
+                                clicked => { root.set-ram-cache-index(2); }
+                            }
+                            SegOption {
+                                label: root.is-ru ? "1024 МБ" : "1024 MB";
+                                active: root.ram-cache-index == 3;
+                                clicked => { root.set-ram-cache-index(3); }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: #FFFFFF10; }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        SectionLabel { text: root.is-ru ? "Дисковый кэш (Cache\\)" : "Disk Cache (Cache\\)"; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: space-between;
+                            PathDisplayBox {
+                                value: (root.is-ru ? "Занято: " : "Used: ") + root.disk-cache-size-label;
+                            }
+                            ActionButton {
+                                label: root.is-ru ? "Очистить кэш" : "Clear Cache";
+                                danger: true;
+                                clicked => { root.clear-disk-cache(); }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: #FFFFFF10; }
+
+                    SwitchRow {
+                        label: root.is-ru ? "Показывать бейдж типа кадра" : "Show Frame Type Badge";
+                        hint: root.is-ru ? "Отображает I-FRAME / DROPPED I / HELD P в нижней панели" : "Shows I-FRAME / DROPPED I / HELD P in PlayerBar";
+                        checked: root.show-frame-badge;
+                        is-ru: root.is-ru;
+                        toggled => { root.toggle-show-frame-badge(); }
+                    }
+                }
+
+                // TAB 2: Media & Export
+                if root.active-tab == 2 : VerticalLayout {
+                    spacing: 14px;
+                    alignment: start;
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        SectionLabel { text: "ffmpeg.exe"; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PathDisplayBox { value: root.ffmpeg-path-display; }
+                            ActionButton {
+                                label: root.is-ru ? "Выбрать..." : "Browse...";
+                                clicked => { root.pick-ffmpeg-path(); }
+                            }
+                            ActionButton {
+                                label: root.is-ru ? "Сброс" : "Reset";
+                                clicked => { root.reset-ffmpeg-path(); }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        SectionLabel { text: "ffprobe.exe"; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            PathDisplayBox { value: root.ffprobe-path-display; }
+                            ActionButton {
+                                label: root.is-ru ? "Выбрать..." : "Browse...";
+                                clicked => { root.pick-ffprobe-path(); }
+                            }
+                            ActionButton {
+                                label: root.is-ru ? "Сброс" : "Reset";
+                                clicked => { root.reset-ffprobe-path(); }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: #FFFFFF10; }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        SectionLabel { text: root.is-ru ? "Предпочитаемый энкодер" : "Preferred Encoder"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            SegOption {
+                                label: root.is-ru ? "Авто: NVENC → x264" : "Auto: NVENC → x264";
+                                active: root.preferred-encoder-index == 0;
+                                clicked => { root.set-preferred-encoder(0); }
+                            }
+                            SegOption {
+                                label: root.is-ru ? "Только CPU (libx264)" : "CPU Only (libx264)";
+                                active: root.preferred-encoder-index == 1;
+                                clicked => { root.set-preferred-encoder(1); }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        SectionLabel { text: root.is-ru ? "Папка экспорта MP4 по умолчанию" : "Default MP4 Export Folder"; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            SegOption {
+                                label: root.is-ru ? "Последняя папка" : "Last Used";
+                                active: root.export-dir-mode-index == 0;
+                                clicked => { root.set-export-dir-mode(0); }
+                            }
+                            SegOption {
+                                label: root.is-ru ? "Папка проекта" : "Project Folder";
+                                active: root.export-dir-mode-index == 1;
+                                clicked => { root.set-export-dir-mode(1); }
+                            }
+                            SegOption {
+                                label: root.is-ru ? "Выбрать вручную" : "Custom";
+                                active: root.export-dir-mode-index == 2;
+                                clicked => { root.set-export-dir-mode(2); }
+                            }
+                        }
+                        if root.export-dir-mode-index == 2 : HorizontalLayout {
+                            spacing: 8px;
+                            PathDisplayBox { value: root.export-custom-dir-display; }
+                            ActionButton {
+                                label: root.is-ru ? "Выбрать..." : "Browse...";
+                                clicked => { root.pick-export-custom-dir(); }
+                            }
+                        }
+                    }
+                }
+
+                // TAB 3: About & Updates
+                if root.active-tab == 3 : VerticalLayout {
+                    spacing: 16px;
+                    alignment: start;
+
+                    HorizontalLayout {
+                        spacing: 14px;
+                        Rectangle {
+                            width: 48px;
+                            height: 48px;
+                            border-radius: 12px;
+                            background: #ef4444;
+                            Path {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                width: 30px;
+                                height: 30px;
+                                viewbox-x: 0;
+                                viewbox-y: 0;
+                                viewbox-width: 100;
+                                viewbox-height: 100;
+                                fill: #ffffff;
+                                stroke: transparent;
+                                commands: MoshyIcons.brand-logo;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 3px;
+                            Text {
+                                text: root.app-version;
+                                color: #ffffff;
+                                font-size: 16px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: root.is-ru
+                                    ? "Нелинейный датамош-видеоредактор"
+                                    : "Non-linear datamosh video editor";
+                                color: #9ca3af;
+                                font-size: 12px;
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: #FFFFFF10; }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        SectionLabel { text: "GitHub"; }
+                        Rectangle {
+                            height: 32px;
+                            border-radius: 6px;
+                            background: gh-ta.has-hover ? #3b82f624 : #0d0f14aa;
+                            border-width: 1px;
+                            border-color: gh-ta.has-hover ? #3b82f680 : #ffffff18;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                alignment: space-between;
+                                Text {
+                                    text: "https://github.com/gLeknya/Moshy";
+                                    color: #93c5fd;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+                                StrokeIcon {
+                                    y: (parent.height - self.height) / 2;
+                                    width: 14px;
+                                    height: 14px;
+                                    commands: MoshyIcons.external-link;
+                                    stroke: #93c5fd;
+                                }
+                            }
+                            gh-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.open-github(); }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        SectionLabel { text: root.is-ru ? "Обновления" : "Updates"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            ActionButton {
+                                label: root.update-checking
+                                    ? (root.is-ru ? "Проверка..." : "Checking...")
+                                    : (root.is-ru ? "Проверить обновления" : "Check for Updates");
+                                primary: true;
+                                enabled: !root.update-checking;
+                                clicked => { root.check-updates(); }
+                            }
+                            if root.update-available : ActionButton {
+                                label: root.is-ru ? "Открыть релиз" : "Open Release";
+                                clicked => { root.open-update-release(); }
+                            }
+                        }
+                        if root.update-status != "" : Text {
+                            text: root.update-status;
+                            color: root.update-available ? #86efac : #cbd5e1;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                }
+            }
+        }
+    }
+}

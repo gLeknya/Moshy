@@ -34,6 +34,7 @@ pub enum WorkerCommand {
     },
     WakeScrub,
     ClearCache,
+    SetCacheLimit { max_bytes: usize },
     Shutdown,
 }
 
@@ -181,6 +182,13 @@ impl MoshWorker {
             .map_err(|_| MoshyError::WorkerDisconnected)
     }
 
+    /// Updates the YUV420p LRU cache byte limit dynamically (evicting oldest entries if needed).
+    pub fn set_cache_limit(&self, max_bytes: usize) -> Result<()> {
+        self.tx
+            .send(WorkerCommand::SetCacheLimit { max_bytes })
+            .map_err(|_| MoshyError::WorkerDisconnected)
+    }
+
     /// Returns total number of coalesced scrub requests observed so far.
     pub fn coalesced_scrubs(&self) -> u64 {
         self.scrub_coalesced.load(Ordering::Relaxed)
@@ -269,6 +277,10 @@ fn process_cmd(
         WorkerCommand::WakeScrub => false,
         WorkerCommand::ClearCache => {
             cache.clear();
+            false
+        }
+        WorkerCommand::SetCacheLimit { max_bytes } => {
+            cache.set_max_bytes(max_bytes);
             false
         }
         WorkerCommand::Shutdown => true,

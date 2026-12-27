@@ -47,8 +47,8 @@ Name: "{app}\Cache"; Flags: uninsneveruninstall
 Type: files; Name: "{app}\Cache\prerender_*"
 
 [Icons]
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Moshy.exe"; Tasks: desktopicon
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\Moshy.exe"; Tasks: startmenuicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Moshy.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Moshy.exe"; Tasks: desktopicon
+Name: "{userprograms}\{#AppName}"; Filename: "{app}\Moshy.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Moshy.exe"; Tasks: startmenuicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\.moshy"; ValueType: string; ValueName: ""; ValueData: "Moshy.Project"; Flags: uninsdeletevalue; Tasks: associate_moshy
@@ -58,3 +58,17 @@ Root: HKCU; Subkey: "Software\Classes\Moshy.Project\shell\open\command"; ValueTy
 
 [Run]
 Filename: "{app}\Moshy.exe"; Description: "Запустить Moshy"; Flags: nowait postinstall skipifsilent
+
+[Code]
+const
+  SHCNE_UPDATEDIR = $00001000;
+  SHCNF_PATHW = $0005;
+
+procedure SHChangeNotify(wEventId: Integer; uFlags: Cardinal; dwItem1: String; dwItem2: Integer);
+  external 'SHChangeNotify@shell32.dll stdcall';
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('startmenuicon') then
+    SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, ExpandConstant('{userprograms}'), 0);
+end;

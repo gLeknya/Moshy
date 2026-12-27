@@ -6,8 +6,8 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
-edition = "2026"
+version = "0.2.3"
+edition = "2021"
 license = "GNU GPLv3"
 authors = ["Glek"]
 

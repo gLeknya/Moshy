@@ -6,6 +6,7 @@ mod clipboard_win;
 mod file_drop_win;
 mod playback;
 mod recent_projects;
+mod settings;
 mod timeline_items;
 mod updater;
 mod win_backdrop;
@@ -18,6 +19,8 @@ use slint::{ComponentHandle, Timer, TimerMode};
 
 use crate::app_state::AppState;
 use crate::file_drop_win::FileDropWatcher;
+use crate::settings::StartupBehavior;
+use crate::timeline_items::target_layer_for_screen_y;
 use crate::win_backdrop::{
     apply_win11_backdrop, extract_hwnd_isize, is_window_maximized, minimize_window,
     start_native_drag, toggle_maximize, BackdropKind,
@@ -28,7 +31,6 @@ slint::include_modules!();
 fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
     apply_win11_backdrop(ui.window(), BackdropKind::Acrylic);
-    let drop_watcher = FileDropWatcher::attach(ui.window());
     ui.set_app_version(slint::SharedString::from(format!(
         "Moshy v{}",
         env!("CARGO_PKG_VERSION")
@@ -40,6 +42,22 @@ fn main() -> Result<(), slint::PlatformError> {
         state
             .borrow_mut()
             .open_project_from_path(startup_proj, &ui);
+    } else {
+        let maybe_last = {
+            let st = state.borrow();
+            if st.settings.startup_behavior == StartupBehavior::OpenLastProject {
+                st.recent_projects
+                    .entries()
+                    .iter()
+                    .find(|e| e.path.is_file())
+                    .map(|e| e.path.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(last_proj) = maybe_last {
+            state.borrow_mut().open_project_from_path(last_proj, &ui);
+        }
     }
 
     // Window controls
@@ -101,7 +119,21 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.on_open_project(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                state.borrow_mut().open_project(&ui);
+                ui.set_ctx_open(false);
+                ui.invoke_focus_root();
+                let state = Rc::clone(&state);
+                let ui_weak = ui.as_weak();
+                slint::Timer::single_shot(Duration::from_millis(0), move || {
+                    let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Moshy Project", &["moshy"])
+                        .pick_file()
+                    else {
+                        return;
+                    };
+                    if let Some(ui) = ui_weak.upgrade() {
+                        state.borrow_mut().open_project_from_path(path, &ui);
+                    }
+                });
             }
         });
     }
@@ -130,7 +162,33 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.on_save_project(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                state.borrow_mut().save_project(&ui);
+                let saved = state.borrow_mut().save_project_existing(&ui);
+                if saved {
+                    return;
+                }
+                let (projects_dir, proj_name) = {
+                    let st = state.borrow();
+                    (
+                        st.settings
+                            .effective_projects_dir(&st.app_dirs.projects_dir),
+                        st.project.name.clone(),
+                    )
+                };
+                let state = Rc::clone(&state);
+                let ui_weak = ui.as_weak();
+                slint::Timer::single_shot(Duration::from_millis(0), move || {
+                    let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Moshy Project", &["moshy"])
+                        .set_directory(&projects_dir)
+                        .set_file_name(format!("{proj_name}.moshy"))
+                        .save_file()
+                    else {
+                        return;
+                    };
+                    if let Some(ui) = ui_weak.upgrade() {
+                        state.borrow_mut().save_project_to_path(path, &ui);
+                    }
+                });
             }
         });
     }
@@ -139,7 +197,29 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.on_save_project_as(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                state.borrow_mut().save_project_as(&ui);
+                let (projects_dir, proj_name) = {
+                    let st = state.borrow();
+                    (
+                        st.settings
+                            .effective_projects_dir(&st.app_dirs.projects_dir),
+                        st.project.name.clone(),
+                    )
+                };
+                let state = Rc::clone(&state);
+                let ui_weak = ui.as_weak();
+                slint::Timer::single_shot(Duration::from_millis(0), move || {
+                    let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Moshy Project", &["moshy"])
+                        .set_directory(&projects_dir)
+                        .set_file_name(format!("{proj_name}.moshy"))
+                        .save_file()
+                    else {
+                        return;
+                    };
+                    if let Some(ui) = ui_weak.upgrade() {
+                        state.borrow_mut().save_project_to_path(path, &ui);
+                    }
+                });
             }
         });
     }
@@ -148,7 +228,21 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.on_import_video(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                state.borrow_mut().import_video(&ui);
+                ui.set_ctx_open(false);
+                ui.invoke_focus_root();
+                let state = Rc::clone(&state);
+                let ui_weak = ui.as_weak();
+                slint::Timer::single_shot(Duration::from_millis(0), move || {
+                    let Some(paths) = rfd::FileDialog::new()
+                        .add_filter("Video Files", &["mp4", "mov", "mkv", "avi", "webm", "m4v"])
+                        .pick_files()
+                    else {
+                        return;
+                    };
+                    if let Some(ui) = ui_weak.upgrade() {
+                        state.borrow_mut().import_video_paths(&paths, &ui);
+                    }
+                });
             }
         });
     }
@@ -166,7 +260,32 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.on_export_mp4(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                state.borrow_mut().export_mp4(&ui);
+                let Some(proj_name) = state.borrow_mut().prepare_export_name(&ui) else {
+                    return;
+                };
+                let export_dir = {
+                    let st = state.borrow();
+                    let fallback = st
+                        .settings
+                        .effective_projects_dir(&st.app_dirs.projects_dir);
+                    st.settings
+                        .effective_export_dir(st.project_path.as_deref(), &fallback)
+                };
+                let state = Rc::clone(&state);
+                let ui_weak = ui.as_weak();
+                slint::Timer::single_shot(Duration::from_millis(0), move || {
+                    let Some(out_path) = rfd::FileDialog::new()
+                        .add_filter("MP4 Video", &["mp4"])
+                        .set_directory(&export_dir)
+                        .set_file_name(format!("{proj_name}.mp4"))
+                        .save_file()
+                    else {
+                        return;
+                    };
+                    if let Some(ui) = ui_weak.upgrade() {
+                        state.borrow_mut().export_mp4_to_path(out_path, &ui);
+                    }
+                });
             }
         });
     }
@@ -208,13 +327,243 @@ fn main() -> Result<(), slint::PlatformError> {
             state.borrow_mut().other_key_pressed();
         });
     }
+    // Settings modal callbacks (all rfd dialogs deferred outside RefCell::borrow_mut)
     {
         let state = Rc::clone(&state);
         let ui_weak = ui.as_weak();
-        ui.on_reset_zoom(move || {
+        ui.on_open_settings(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                state.borrow_mut().reset_zoom(&ui);
+                state.borrow_mut().open_settings(&ui);
             }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_close_settings(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().close_settings(&ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_set_language(move |idx| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().settings_set_language(idx, &ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_pick_projects_dir(move || {
+            let current = {
+                let st = state.borrow();
+                st.settings
+                    .effective_projects_dir(&st.app_dirs.projects_dir)
+            };
+            let state = Rc::clone(&state);
+            let ui_weak = ui_weak.clone();
+            slint::Timer::single_shot(Duration::from_millis(0), move || {
+                let Some(dir) = rfd::FileDialog::new().set_directory(&current).pick_folder() else {
+                    return;
+                };
+                if let Some(ui) = ui_weak.upgrade() {
+                    state.borrow_mut().settings_set_projects_dir(dir, &ui);
+                }
+            });
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        ui.on_settings_open_projects_dir(move || {
+            state.borrow().settings_open_projects_dir();
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_toggle_autosave(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().settings_toggle_autosave(&ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_set_autosave_interval(move |secs| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state
+                    .borrow_mut()
+                    .settings_set_autosave_interval(secs, &ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_set_startup_behavior(move |idx| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().settings_set_startup_behavior(idx, &ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_set_default_preview_quality(move |idx| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state
+                    .borrow_mut()
+                    .settings_set_default_preview_quality(idx, &ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_set_ram_cache_index(move |idx| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().settings_set_ram_cache_index(idx, &ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_clear_disk_cache(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().settings_clear_disk_cache(&ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_toggle_show_frame_badge(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().settings_toggle_show_frame_badge(&ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_pick_ffmpeg_path(move || {
+            let state = Rc::clone(&state);
+            let ui_weak = ui_weak.clone();
+            slint::Timer::single_shot(Duration::from_millis(0), move || {
+                let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Executable", &["exe"])
+                    .pick_file()
+                else {
+                    return;
+                };
+                if let Some(ui) = ui_weak.upgrade() {
+                    state
+                        .borrow_mut()
+                        .settings_set_ffmpeg_path(Some(path), &ui);
+                }
+            });
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_reset_ffmpeg_path(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().settings_set_ffmpeg_path(None, &ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_pick_ffprobe_path(move || {
+            let state = Rc::clone(&state);
+            let ui_weak = ui_weak.clone();
+            slint::Timer::single_shot(Duration::from_millis(0), move || {
+                let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Executable", &["exe"])
+                    .pick_file()
+                else {
+                    return;
+                };
+                if let Some(ui) = ui_weak.upgrade() {
+                    state
+                        .borrow_mut()
+                        .settings_set_ffprobe_path(Some(path), &ui);
+                }
+            });
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_reset_ffprobe_path(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().settings_set_ffprobe_path(None, &ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_set_preferred_encoder(move |idx| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().settings_set_preferred_encoder(idx, &ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_set_export_dir_mode(move |idx| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().settings_set_export_dir_mode(idx, &ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_pick_export_custom_dir(move || {
+            let state = Rc::clone(&state);
+            let ui_weak = ui_weak.clone();
+            slint::Timer::single_shot(Duration::from_millis(0), move || {
+                let Some(dir) = rfd::FileDialog::new().pick_folder() else {
+                    return;
+                };
+                if let Some(ui) = ui_weak.upgrade() {
+                    state
+                        .borrow_mut()
+                        .settings_set_export_custom_dir(dir, &ui);
+                }
+            });
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        ui.on_settings_open_github(move || {
+            state.borrow().settings_open_github();
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_settings_check_updates(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().settings_check_updates(&ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        ui.on_settings_open_update_release(move || {
+            state.borrow().settings_open_update_release();
         });
     }
     {
@@ -578,6 +927,38 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_toggle_layer_locked(move |layer| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().toggle_layer_locked(layer, &ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_toggle_layer_hidden(move |layer| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().toggle_layer_hidden(layer, &ui);
+            }
+        });
+    }
+    {
+        let state = Rc::clone(&state);
+        let ui_weak = ui.as_weak();
+        ui.on_toggle_layer_muted(move |layer| {
+            if let Some(ui) = ui_weak.upgrade() {
+                state.borrow_mut().toggle_layer_muted(layer, &ui);
+            }
+        });
+    }
+
+    ui.show()?;
+    apply_win11_backdrop(ui.window(), BackdropKind::Acrylic);
+    let drop_watcher = FileDropWatcher::attach(ui.window());
+    state.borrow().start_silent_update_check();
 
     // Poll MoshWorker events, playback tick, background jobs, and Windows Explorer file drops at ~60Hz
     let poll_timer = Timer::default();
@@ -595,7 +976,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 d
             };
             if let Some(ui) = ui_weak.upgrade() {
-                let mut st = state.borrow_mut();
+                let Ok(mut st) = state.try_borrow_mut() else {
+                    return;
+                };
                 st.tick_playback(dt, &ui);
                 st.tick_camera_anim(&ui);
                 st.poll_worker_events(&ui);
@@ -604,8 +987,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     let next = (ui.get_spinner_angle() + 12.0) % 360.0;
                     ui.set_spinner_angle(next);
                 }
-                if let Some(dropped_paths) = drop_watcher.try_recv() {
-                    st.import_video_paths(&dropped_paths, &ui);
+                if let Some(drop_evt) = drop_watcher.try_recv() {
+                    let scale = ui.window().scale_factor().max(0.1);
+                    let sx = drop_evt.phys_x as f32 / scale;
+                    let sy = drop_evt.phys_y as f32 / scale;
+                    let (wx, _) = st.camera.screen_to_world(sx, sy);
+                    let frame = wx.round().max(0.0) as u64;
+                    let layer = target_layer_for_screen_y(sy, &st.camera);
+                    st.import_video_paths_at(&drop_evt.paths, Some(frame), Some(layer), &ui);
                 }
             }
         });

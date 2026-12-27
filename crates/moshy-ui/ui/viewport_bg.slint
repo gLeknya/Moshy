@@ -2,6 +2,7 @@ export component ViewportBg inherits Rectangle {
     in property <image> frame-image;
     in property <bool> has-frame: false;
     in property <string> format-badge: "1920×1080 • 30 fps";
+    in property <bool> is-ru: true;
 
     background: #0D0F14;
 
@@ -27,7 +28,9 @@ export component ViewportBg inherits Rectangle {
             horizontal-alignment: center;
         }
         Text {
-            text: "Перетащите видео сюда или нажмите Ctrl+I";
+            text: root.is-ru
+                ? "Перетащите видео сюда или нажмите Ctrl+I"
+                : "Drop a video here or press Ctrl+I";
             color: #4B5568;
             font-size: 13px;
             horizontal-alignment: center;

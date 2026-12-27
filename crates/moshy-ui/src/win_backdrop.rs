@@ -27,7 +27,7 @@ pub fn apply_win11_backdrop(window: &slint::Window, _kind: BackdropKind) {
     {
         use std::ffi::c_void;
         use windows_sys::Win32::Graphics::Dwm::{
-            DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE,
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
             DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
         };
 
@@ -50,6 +50,15 @@ pub fn apply_win11_backdrop(window: &slint::Window, _kind: BackdropKind) {
                 DWMWA_WINDOW_CORNER_PREFERENCE as u32,
                 (&raw const corner_pref).cast::<c_void>(),
                 std::mem::size_of::<i32>() as u32,
+            );
+
+            // COLORREF (0x00BBGGRR) matching #ffffff1f composited over #0D0F14 (#2B2C31).
+            let border_color: u32 = 0x0031_2C2B;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR as u32,
+                (&raw const border_color).cast::<c_void>(),
+                std::mem::size_of::<u32>() as u32,
             );
         }
     }

@@ -1,3 +1,5 @@
+import { LayerRowItem } from "track_headers.slint";
+
 export struct GridLineItem {
     pos: length,
     label: string,
@@ -13,6 +15,7 @@ export struct TimelineBlockItem {
     label: string,
     sublabel: string,
     enabled: bool,
+    locked: bool,
     selected: bool,
     effect-type: string,
     fade-in-px: length,
@@ -23,14 +26,15 @@ export struct TimelineBlockItem {
 export component InfiniteCanvas inherits Rectangle {
     in property <[GridLineItem]> v-lines;
     in property <[GridLineItem]> h-lines;
+    in property <[LayerRowItem]> layer-rows;
     in property <[TimelineBlockItem]> video-blocks;
     in property <[TimelineBlockItem]> fx-blocks;
     in property <[length]> iframe-markers;
     in property <[length]> baked-markers;
 
+    in property <length> header-width: 96px;
     in property <length> playhead-x: 160px;
     in property <int> playhead-frame: 0;
-    in property <length> origin-y: 420px;
     in property <bool> snap-line-visible: false;
     in property <length> snap-line-x: 0px;
     in property <bool> hover-trim-edge: false;
@@ -105,31 +109,51 @@ export component InfiniteCanvas inherits Rectangle {
         }
     }
 
-    // Horizontal layer grid lines (#FFFFFF2E for occupied layer boundaries, #FFFFFF12 for empty)
-    for hl in root.h-lines : Rectangle {
-        x: 0;
-        y: hl.pos;
-        width: 100%;
-        height: 1px;
-        background: hl.major ? #FFFFFF2E : #FFFFFF12;
+    // Dynamic horizontal layer rows (synced 1:1 with TrackHeaders)
+    for row in root.layer-rows : Rectangle {
+        x: root.header-width;
+        y: row.y;
+        width: parent.width - root.header-width;
+        height: row.height;
+        background: row.is-drag-target ? #3B82F61F : transparent;
+
+        // Top horizontal boundary line
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 1px;
+            background: row.is-occupied ? #FFFFFF2E : #FFFFFF10;
+        }
+
+        // Bottom horizontal boundary line
+        Rectangle {
+            x: 0;
+            y: parent.height - 1px;
+            width: 100%;
+            height: 1px;
+            background: row.is-occupied ? #FFFFFF2E : #FFFFFF10;
+        }
     }
 
-    // Vertical frame grid lines
+    // Vertical frame grid lines (right of TrackHeaders)
     for vl in root.v-lines : Rectangle {
         x: vl.pos;
         y: 42px;
         width: 1px;
         height: parent.height - 42px;
         background: vl.major ? #FFFFFF24 : #FFFFFF12;
+        visible: vl.pos >= root.header-width;
     }
 
-    // Frame ruler strip directly below Topbar (y: 42px, height: 24px)
+    // Frame ruler strip directly below Topbar (y: 42px, height: 24px), starting after TrackHeaders
     Rectangle {
-        x: 0;
+        x: root.header-width;
         y: 42px;
-        width: 100%;
+        width: parent.width - root.header-width;
         height: 24px;
         background: #0F1218D8;
+        clip: true;
 
         Rectangle {
             y: parent.height - 1px;
@@ -139,17 +163,17 @@ export component InfiniteCanvas inherits Rectangle {
         }
 
         for vl in root.v-lines : Text {
-            x: vl.pos + 4px;
+            x: vl.pos - root.header-width + 4px;
             y: 5px;
             text: vl.label;
             color: vl.major ? #cbd5e1 : #64748b;
             font-size: 10px;
-            visible: vl.label != "";
+            visible: vl.label != "" && vl.pos >= root.header-width;
         }
 
         // I-frame markers on the top ruler
         for ifx in root.iframe-markers : Rectangle {
-            x: ifx - 1px;
+            x: ifx - root.header-width - 1px;
             y: 14px;
             width: 2px;
             height: 10px;
@@ -166,7 +190,7 @@ export component InfiniteCanvas inherits Rectangle {
 
         // Baked I-Frame golden-amber markers on the top ruler
         for bkx in root.baked-markers : Rectangle {
-            x: bkx - 2px;
+            x: bkx - root.header-width - 2px;
             y: 10px;
             width: 4px;
             height: 14px;
@@ -183,15 +207,6 @@ export component InfiniteCanvas inherits Rectangle {
         }
     }
 
-    // World origin / timeline baseline
-    Rectangle {
-        x: 0;
-        y: root.origin-y;
-        width: 100%;
-        height: 1px;
-        background: #3b82f666;
-    }
-
     // VideoClip blocks with dense dark translucent backing (#141822D9) for high contrast over video
     for vb in root.video-blocks : Rectangle {
         x: vb.x;
@@ -199,6 +214,7 @@ export component InfiniteCanvas inherits Rectangle {
         width: vb.w;
         height: vb.h;
         border-radius: 6px;
+        opacity: !vb.enabled ? 0.35 : (vb.locked ? 0.72 : 1.0);
         background: #141822D9;
         border-width: vb.selected ? 2px : 1px;
         border-color: vb.selected ? #93c5fd : #3b82f6aa;
@@ -262,6 +278,7 @@ export component InfiniteCanvas inherits Rectangle {
         width: fx.w;
         height: fx.h;
         border-radius: 6px;
+        opacity: !fx.enabled ? 0.35 : (fx.locked ? 0.72 : 1.0);
         background: #141822D9;
         border-width: fx.selected ? 2px : 1px;
         border-color: fx.selected ? #fde047 : (!fx.enabled ? #ffffff22 : (
@@ -350,7 +367,7 @@ export component InfiniteCanvas inherits Rectangle {
     }
 
     // Vertical Snap Guide Line
-    if root.snap-line-visible : Rectangle {
+    if root.snap-line-visible && root.snap-line-x >= root.header-width : Rectangle {
         x: root.snap-line-x;
         y: 42px;
         width: 1px;
@@ -359,7 +376,7 @@ export component InfiniteCanvas inherits Rectangle {
     }
 
     // Red Playhead line + badge (starting at ruler y: 42px)
-    Rectangle {
+    if root.playhead-x >= root.header-width : Rectangle {
         x: root.playhead-x - 1px;
         y: 42px;
         width: 2px;
@@ -367,7 +384,7 @@ export component InfiniteCanvas inherits Rectangle {
         background: #ef4444;
     }
 
-    Rectangle {
+    if root.playhead-x >= root.header-width : Rectangle {
         x: root.playhead-x - 24px;
         y: 45px;
         width: 48px;

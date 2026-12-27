@@ -81,10 +81,17 @@ export component Topbar inherits Rectangle {
     in property <string> low-ram-warning: "";
     in property <bool> exporting: false;
     in property <string> export-status: "";
+    in property <bool> media-loading: false;
+    in property <float> media-load-progress: 0.0;
+    in property <string> media-load-label: "";
+    in property <bool> media-load-large-warning: false;
     in property <string> topbar-notice: "";
     in property <[RecentProjectItem]> recent-projects;
     in property <string> app-version: "Moshy v0.1.0";
     in property <bool> is-maximized: false;
+    in property <bool> is-ru: true;
+    in property <bool> update-available: false;
+    in property <string> update-latest-version: "";
     callback request-window-drag();
     callback minimize-window();
     callback toggle-maximize();
@@ -98,12 +105,12 @@ export component Topbar inherits Rectangle {
     callback save-project();
     callback save-project-as();
     callback import-video();
-    callback paste-video();
     callback export-mp4();
     callback undo();
     callback redo();
     callback focus-timeline();
-    callback reset-zoom();
+    callback open-settings();
+    callback open-update-release();
 
     height: 42px;
     background: #11141CB0;
@@ -181,6 +188,54 @@ export component Topbar inherits Rectangle {
                 font-weight: 700;
                 letter-spacing: 1.2px;
                 vertical-alignment: center;
+            }
+
+            if root.update-available : Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 22px;
+                width: upd-lbl.preferred-width + 16px;
+                horizontal-stretch: 0;
+                border-radius: 11px;
+                background: upd-touch.has-hover ? #2563eb : #3b82f633;
+                border-width: 1px;
+                border-color: upd-touch.has-hover ? #60a5fa : #3b82f699;
+
+                upd-lbl := Text {
+                    text: root.is-ru ? "Обновить" : "Update";
+                    color: upd-touch.has-hover ? #ffffff : #bfdbfe;
+                    font-size: 10px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                if upd-touch.has-hover && root.update-latest-version != "" : Rectangle {
+                    x: 0px;
+                    y: parent.height + 6px;
+                    width: upd-tt.preferred-width + 14px;
+                    height: 22px;
+                    border-radius: 5px;
+                    background: #1a1b22f4;
+                    border-width: 1px;
+                    border-color: #ffffff24;
+                    upd-tt := Text {
+                        text: root.is-ru
+                            ? "Доступна версия v" + root.update-latest-version
+                            : "Update available: v" + root.update-latest-version;
+                        color: #e5e7eb;
+                        font-size: 10px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                upd-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.open-update-release();
+                        root.refocus();
+                    }
+                }
             }
         }
 
@@ -305,7 +360,30 @@ export component Topbar inherits Rectangle {
                 }
             }
 
-            if !root.exporting && root.topbar-notice != "" : Rectangle {
+            if !root.exporting && root.media-loading && root.media-load-label != "" : Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 22px;
+                width: min(210px, media-lbl.preferred-width + 16px);
+                horizontal-stretch: 0;
+                border-radius: 11px;
+                background: root.media-load-large-warning ? #F59E0B26 : #3B82F626;
+                border-width: 1px;
+                border-color: root.media-load-large-warning ? #F59E0B88 : #3B82F666;
+
+                media-lbl := Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: 100%;
+                    text: root.media-load-label;
+                    color: root.media-load-large-warning ? #FCD34D : #93C5FD;
+                    font-size: 11px;
+                    overflow: elide;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            if !root.exporting && !root.media-loading && root.topbar-notice != "" : Rectangle {
                 y: (parent.height - self.height) / 2;
                 height: 22px;
                 width: min(190px, notice-lbl.preferred-width + 16px);
@@ -352,6 +430,23 @@ export component Topbar inherits Rectangle {
         }
     }
 
+    // Compact bottom-edge progress bar during background media import
+    if root.media-loading : Rectangle {
+        x: 0;
+        y: parent.height - 3px;
+        width: parent.width;
+        height: 3px;
+        background: #FFFFFF14;
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width * clamp(root.media-load-progress, 0.02, 1.0);
+            height: 100%;
+            background: root.media-load-large-warning ? #F59E0B : #3B82F6;
+        }
+    }
+
     project-menu := PopupWindow {
         x: (root.width - 280px) / 2;
         y: root.height + 2px;
@@ -369,13 +464,13 @@ export component Topbar inherits Rectangle {
                 spacing: 2px;
 
                 DropdownItem {
-                    label: "New Project";
+                    label: root.is-ru ? "Новый проект" : "New Project";
                     shortcut: "Ctrl+N";
                     icon-path: MoshyIcons.new-project;
                     triggered => { project-menu.close(); root.new-project(); root.refocus(); }
                 }
                 DropdownItem {
-                    label: "Open .moshy...";
+                    label: root.is-ru ? "Открыть .moshy..." : "Open .moshy...";
                     shortcut: "Ctrl+O";
                     icon-path: MoshyIcons.open-project;
                     triggered => { project-menu.close(); root.open-project(); root.refocus(); }
@@ -387,7 +482,7 @@ export component Topbar inherits Rectangle {
                         x: 10px;
                         width: parent.width - 20px;
                         height: 100%;
-                        text: "Недавние проекты";
+                        text: root.is-ru ? "Недавние проекты" : "Recent Projects";
                         color: #8c92a4;
                         font-size: 10px;
                         font-weight: 600;
@@ -400,7 +495,7 @@ export component Topbar inherits Rectangle {
                         x: 10px;
                         width: parent.width - 20px;
                         height: 100%;
-                        text: "Нет недавних проектов";
+                        text: root.is-ru ? "Нет недавних проектов" : "No recent projects";
                         color: #6b7280;
                         font-size: 11px;
                         vertical-alignment: center;
@@ -465,7 +560,7 @@ export component Topbar inherits Rectangle {
                         x: 10px;
                         width: parent.width - 20px;
                         height: 100%;
-                        text: "Очистить список";
+                        text: root.is-ru ? "Очистить список" : "Clear list";
                         color: clr-touch.has-hover ? #fca5a5 : #9ca3af;
                         font-size: 10px;
                         vertical-alignment: center;
@@ -481,59 +576,53 @@ export component Topbar inherits Rectangle {
                 }
                 Rectangle { height: 1px; background: #ffffff18; }
                 DropdownItem {
-                    label: "Save";
+                    label: root.is-ru ? "Сохранить" : "Save";
                     shortcut: "Ctrl+S";
                     icon-path: MoshyIcons.save-project;
                     triggered => { project-menu.close(); root.save-project(); root.refocus(); }
                 }
                 DropdownItem {
-                    label: "Save As...";
+                    label: root.is-ru ? "Сохранить как..." : "Save As...";
                     icon-path: MoshyIcons.save-project;
                     triggered => { project-menu.close(); root.save-project-as(); root.refocus(); }
                 }
                 Rectangle { height: 1px; background: #ffffff18; }
                 DropdownItem {
-                    label: "Import Video...";
+                    label: root.is-ru ? "Импорт видео..." : "Import Video...";
                     shortcut: "Ctrl+I";
                     icon-path: MoshyIcons.import-video;
                     triggered => { project-menu.close(); root.import-video(); root.refocus(); }
                 }
                 DropdownItem {
-                    label: "Paste Video";
-                    shortcut: "Ctrl+V";
-                    icon-path: MoshyIcons.paste-video;
-                    triggered => { project-menu.close(); root.paste-video(); root.refocus(); }
-                }
-                DropdownItem {
-                    label: "Export MP4...";
+                    label: root.is-ru ? "Экспорт MP4..." : "Export MP4...";
                     shortcut: "Ctrl+Shift+S";
                     icon-path: MoshyIcons.export-mp4;
                     triggered => { project-menu.close(); root.export-mp4(); root.refocus(); }
                 }
                 Rectangle { height: 1px; background: #ffffff18; }
                 DropdownItem {
-                    label: "Undo";
+                    label: root.is-ru ? "Отменить" : "Undo";
                     shortcut: "Ctrl+Z";
                     icon-path: MoshyIcons.undo;
                     triggered => { project-menu.close(); root.undo(); root.refocus(); }
                 }
                 DropdownItem {
-                    label: "Redo";
+                    label: root.is-ru ? "Повторить" : "Redo";
                     shortcut: "Ctrl+Y";
                     icon-path: MoshyIcons.redo;
                     triggered => { project-menu.close(); root.redo(); root.refocus(); }
                 }
                 Rectangle { height: 1px; background: #ffffff18; }
                 DropdownItem {
-                    label: "Focus Timeline";
+                    label: root.is-ru ? "Фокус на таймлайне" : "Focus Timeline";
                     shortcut: "2×Ctrl";
                     icon-path: MoshyIcons.focus-timeline;
                     triggered => { project-menu.close(); root.focus-timeline(); root.refocus(); }
                 }
                 DropdownItem {
-                    label: "Reset Zoom";
-                    icon-path: MoshyIcons.reset-zoom;
-                    triggered => { project-menu.close(); root.reset-zoom(); root.refocus(); }
+                    label: root.is-ru ? "Настройки..." : "Settings...";
+                    icon-path: MoshyIcons.settings;
+                    triggered => { project-menu.close(); root.open-settings(); }
                 }
                 Rectangle { height: 1px; background: #ffffff18; }
                 Rectangle {

@@ -1,0 +1,157 @@
+import { MoshyIcons, StrokeIcon } from "icons.slint";
+
+export struct LayerRowItem {
+    layer: int,
+    y: length,
+    height: length,
+    label: string,
+    is-occupied: bool,
+    is-drag-target: bool,
+    has-media: bool,
+    is-selected: bool,
+    locked: bool,
+    hidden: bool,
+    muted: bool,
+}
+
+export component TrackHeaders inherits Rectangle {
+    in property <[LayerRowItem]> rows;
+    in property <length> top-offset: 42px;
+
+    callback toggle-locked(int);
+    callback toggle-hidden(int);
+    callback toggle-muted(int);
+
+    width: 96px;
+    background: #13161EE0;
+    clip: true;
+
+    // Right border separator
+    Rectangle {
+        x: parent.width - 1px;
+        y: 0;
+        width: 1px;
+        height: 100%;
+        background: #FFFFFF1A;
+    }
+
+    for row in root.rows : Rectangle {
+        x: 0;
+        y: row.y - root.top-offset;
+        width: parent.width - 1px;
+        height: row.height;
+        background: row.is-drag-target ? #3B82F61F : (row.is-selected ? #2563EB18 : #181C2680);
+        clip: true;
+
+        // Active / drag target accent bar (no text labels)
+        if row.is-selected || row.is-drag-target : Rectangle {
+            x: 0;
+            y: 0;
+            width: 3px;
+            height: 100%;
+            background: #2563EB;
+        }
+
+        // Top horizontal boundary line matching InfiniteCanvas grid
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 1px;
+            background: row.is-drag-target ? #60A5FA88 : #FFFFFF2E;
+        }
+
+        // Bottom horizontal boundary line matching InfiniteCanvas grid
+        Rectangle {
+            x: 0;
+            y: parent.height - 1px;
+            width: 100%;
+            height: 1px;
+            background: row.is-drag-target ? #60A5FA88 : #FFFFFF2E;
+        }
+
+        HorizontalLayout {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            padding-left: 10px;
+            padding-right: 8px;
+            spacing: 6px;
+            alignment: start;
+
+            // Lock / Unlock button
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                background: row.locked ? #F59E0B22 : (lock-ta.has-hover ? #FFFFFF14 : transparent);
+
+                lock-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-locked(row.layer); }
+                }
+
+                StrokeIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 13px;
+                    height: 13px;
+                    commands: row.locked ? MoshyIcons.lock : MoshyIcons.unlock;
+                    stroke: row.locked ? #F59E0B : (lock-ta.has-hover ? #CBD5E1 : #64748B);
+                    stroke-width: 1.8px;
+                }
+            }
+
+            // Visibility (Eye) button
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                background: eye-ta.has-hover ? #FFFFFF14 : transparent;
+
+                eye-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-hidden(row.layer); }
+                }
+
+                StrokeIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 14px;
+                    height: 14px;
+                    commands: row.hidden ? MoshyIcons.eye-off : MoshyIcons.eye;
+                    stroke: row.hidden ? #64748B : (eye-ta.has-hover ? #FFFFFF : #CBD5E1);
+                    stroke-width: 1.8px;
+                }
+            }
+
+            // Audio Mute button (visible ONLY on media layers containing a VideoClip)
+            if row.has-media : Rectangle {
+                width: 22px;
+                height: 22px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                background: row.muted ? #EF4444 : (mute-ta.has-hover ? #FFFFFF1F : #FFFFFF0F);
+                border-width: 1px;
+                border-color: row.muted ? #FCA5A5 : #FFFFFF14;
+
+                mute-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-muted(row.layer); }
+                }
+
+                Text {
+                    text: "M";
+                    color: row.muted ? #FFFFFF : #CBD5E1;
+                    font-size: 10px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

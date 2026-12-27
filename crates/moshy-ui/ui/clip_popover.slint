@@ -36,6 +36,7 @@ export component ClipPopover inherits Rectangle {
     in property <string> clip-title: "Clip Speed & Reverse";
     in property <bool> reversed: false;
     in property <float> speed: 1.0;
+    in property <bool> is-ru: true;
 
     callback close();
     callback toggle-reverse();
@@ -100,13 +101,13 @@ export component ClipPopover inherits Rectangle {
                 alignment: space-between;
 
                 Text {
-                    text: "Реверс (Reverse)";
+                    text: root.is-ru ? "Реверс" : "Reverse";
                     color: #e5e7eb;
                     font-size: 11px;
                     vertical-alignment: center;
                 }
                 Text {
-                    text: root.reversed ? "ON" : "OFF";
+                    text: root.reversed ? (root.is-ru ? "ВКЛ" : "ON") : (root.is-ru ? "ВЫКЛ" : "OFF");
                     color: root.reversed ? #93c5fd : #6b7280;
                     font-size: 10px;
                     font-weight: 700;
@@ -122,7 +123,7 @@ export component ClipPopover inherits Rectangle {
 
         HorizontalLayout {
             alignment: space-between;
-            Text { text: "Скорость"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
+            Text { text: root.is-ru ? "Скорость" : "Speed"; color: #cbd5e1; font-size: 11px; vertical-alignment: center; }
             HorizontalLayout {
                 spacing: 6px;
                 Rectangle {

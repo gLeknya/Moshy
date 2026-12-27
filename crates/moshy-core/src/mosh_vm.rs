@@ -116,17 +116,28 @@ fn compile_project_internal(
         ));
     }
 
-    let mut sorted_clips: Vec<_> = project.clips.iter().filter(|c| !c.hidden).cloned().collect();
-    if sorted_clips.is_empty() {
-        sorted_clips = project.clips.clone();
+    let mut sorted_clips: Vec<_> = project
+        .clips
+        .iter()
+        .filter(|c| !c.hidden && !project.is_layer_hidden(c.layer))
+        .cloned()
+        .collect();
+    if sorted_clips.is_empty() && black.is_none() {
+        return Err(MoshyError::InvalidProject(
+            "All video clips are hidden".to_string(),
+        ));
     }
     sorted_clips.sort_by_key(|c| (c.timeline_start_frame, c.layer));
 
-    let total_clip_end = sorted_clips
-        .iter()
-        .map(|c| c.timeline_end_frame())
-        .max()
-        .unwrap_or(0);
+    let total_clip_end = if sorted_clips.is_empty() {
+        project.total_duration_frames()
+    } else {
+        sorted_clips
+            .iter()
+            .map(|c| c.timeline_end_frame())
+            .max()
+            .unwrap_or(0)
+    };
 
     let mut header = Vec::new();
     for clip in &sorted_clips {
@@ -174,7 +185,13 @@ fn compile_project_internal(
     let mut active_clip_ids: Vec<Option<u64>> = Vec::with_capacity(total_clip_end as usize);
     let mut in_gap = false;
 
-    for frame_idx in 0..total_clip_end {
+    let timeline_start = sorted_clips
+        .iter()
+        .map(|c| c.timeline_start_frame)
+        .min()
+        .unwrap_or(0);
+
+    for frame_idx in timeline_start..total_clip_end {
         let active_clip = sorted_clips
             .iter()
             .find(|c| frame_idx >= c.timeline_start_frame && frame_idx < c.timeline_end_frame());
@@ -244,22 +261,33 @@ fn compile_project_internal(
         frames: timeline_frames,
     };
 
+    let visible_effects: Vec<MoshEffectClip> = project
+        .effects
+        .iter()
+        .filter(|e| e.enabled && !project.is_layer_hidden(e.layer))
+        .cloned()
+        .collect();
+
     let mut compiled = compile_stream_internal(
         &combined,
-        &project.effects,
+        &visible_effects,
         &drop_leading_frames,
         &protected_baked_frames,
         Some((project, streams, &active_clip_ids)),
     )?;
     for &idx in &black_frame_indices {
-        if let Some(badge) = compiled.frame_badges.get_mut(idx as usize) {
-            *badge = FrameBadge::Black;
+        if let Some(rel) = idx.checked_sub(timeline_start) {
+            if let Some(badge) = compiled.frame_badges.get_mut(rel as usize) {
+                *badge = FrameBadge::Black;
+            }
         }
     }
     for &idx in &protected_baked_frames {
-        if let Some(badge) = compiled.frame_badges.get_mut(idx as usize) {
-            if *badge == FrameBadge::IFrame {
-                *badge = FrameBadge::BakedI;
+        if let Some(rel) = idx.checked_sub(timeline_start) {
+            if let Some(badge) = compiled.frame_badges.get_mut(rel as usize) {
+                if *badge == FrameBadge::IFrame {
+                    *badge = FrameBadge::BakedI;
+                }
             }
         }
     }
@@ -438,13 +466,14 @@ fn resolve_donor_p_vop(
         project
             .clips
             .iter()
-            .find(|c| !c.hidden && c.id.to_string() == id_str)
+            .find(|c| !c.hidden && !project.is_layer_hidden(c.layer) && c.id.to_string() == id_str)
     } else {
         project
             .clips
             .iter()
             .find(|c| {
                 !c.hidden
+                    && !project.is_layer_hidden(c.layer)
                     && Some(c.id) != target_clip_id
                     && frame_u64 >= c.timeline_start_frame
                     && frame_u64 < c.timeline_end_frame()
@@ -453,7 +482,7 @@ fn resolve_donor_p_vop(
                 project
                     .clips
                     .iter()
-                    .find(|c| !c.hidden && Some(c.id) != target_clip_id)
+                    .find(|c| !c.hidden && !project.is_layer_hidden(c.layer) && Some(c.id) != target_clip_id)
             })
     }?;
 
@@ -812,5 +841,91 @@ mod tests {
 
         let reparsed = parse_m4v_stream(&c1).unwrap();
         assert_eq!(reparsed.frames.len(), 5);
+    }
+
+    #[test]
+    fn hidden_layer_excluded_and_muted_layer_remains_visible_in_compile_project() {
+        use crate::project::{LayerState, TargetFormat, VideoClip};
+        use std::path::PathBuf;
+
+        let stream = sample_stream();
+        let mut proj = MoshyProject::new("layers_vm", Some(TargetFormat::new(64, 64, 30, 1)));
+        let cid = proj.add_clip(VideoClip {
+            id: 0,
+            name: "c1".into(),
+            source_path: PathBuf::from("c1.mp4"),
+            proxy_avi_path: None,
+            full_avi_path: None,
+            timeline_start_frame: 0,
+            source_in_frame: 0,
+            duration_frames: 5,
+            width: 64,
+            height: 64,
+            fps_num: 30,
+            fps_den: 1,
+            proxy_width: 64,
+            proxy_height: 64,
+            layer: 0,
+            drop_leading_iframe: false,
+            audio_wav_path: None,
+            hidden: false,
+            reversed: false,
+            speed: 1.0,
+            retimed_proxy_avi_path: None,
+        });
+        let fid = proj.add_effect(MoshEffectClip {
+            id: 0,
+            name: "fx".into(),
+            start_frame: 0,
+            duration_frames: 5,
+            enabled: true,
+            fade_in_frames: 0,
+            fade_out_frames: 0,
+            layer: 1,
+            kind: MoshEffectKind::ByteGlitch {
+                seed: 7,
+                intensity: 0.5,
+                preserve_headers: true,
+            },
+        });
+        let _ = fid;
+
+        let mut streams = HashMap::new();
+        streams.insert(cid, &stream);
+
+        // Visible layer 0 + visible FX layer 1 -> Glitch badge on frame 1
+        let c_vis = compile_project(&proj, &streams).unwrap();
+        assert_eq!(c_vis.frame_badges[1], FrameBadge::Glitch);
+
+        // Hide FX layer 1 -> Glitch skipped, frame 1 is plain PFrame
+        proj.layers.insert(
+            1,
+            LayerState {
+                hidden: true,
+                ..Default::default()
+            },
+        );
+        let c_fx_hidden = compile_project(&proj, &streams).unwrap();
+        assert_eq!(c_fx_hidden.frame_badges[1], FrameBadge::PFrame);
+
+        // Mute video layer 0 -> still visible in compile_project
+        proj.layers.insert(
+            0,
+            LayerState {
+                muted: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(compile_project(&proj, &streams).unwrap().frame_count(), 5);
+
+        // Hide video layer 0 -> excluded from compile_project
+        proj.layers.insert(
+            0,
+            LayerState {
+                hidden: true,
+                ..Default::default()
+            },
+        );
+        assert!(compile_project(&proj, &streams).is_err());
     }
 }
